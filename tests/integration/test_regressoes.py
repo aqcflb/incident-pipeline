@@ -1,8 +1,12 @@
 """
 Testes de regressão dos bugs encontrados na auditoria de corretude.
 
-Cada teste aqui falha no código anterior e passa no atual. São os casos que
-faziam o pipeline "funcionar" nos testes enquanto falhava em uso real.
+Mora em tests/integration, e não em shared/tests, porque atravessa pacotes:
+importa redator e handoff para provar que o Redator não vaza segredo no record
+e que o Handoff não silencia falha de entrega. shared/tests deve continuar
+importável só com a lib shared instalada (é o que o job test-shared faz).
+
+Cada teste aqui falha no código anterior e passa no atual.
 """
 import json
 import threading

@@ -42,7 +42,7 @@ install:
 	cd agents/handoff && pip install -e ".[dev]" --no-deps
 
 # ===================== Testing =====================
-test: test-shared test-redator test-triador test-especialista test-handoff
+test: test-shared test-redator test-triador test-especialista test-handoff test-integration
 
 test-shared:
 	cd shared && $(PYTHON) -m pytest tests -v --cov=agent_shared
@@ -59,13 +59,18 @@ test-especialista:
 test-handoff:
 	cd agents/handoff && $(PYTHON) -m pytest tests -v --cov=handoff
 
+# Testes que atravessam pacotes (redator + handoff + shared). Ficam fora de
+# shared/tests para que aquele pacote continue testável com só a lib instalada.
+test-integration:
+	$(PYTHON) -m pytest tests/integration -v
+
 # Verificação de integração dos 4 watchers em processos separados.
 e2e:
 	$(PYTHON) scripts/verify_watchers_e2e.py
 
 # Só unitários, rápido e sem cobertura (útil em loop de desenvolvimento).
 test-fast:
-	$(PYTHON) -m pytest shared/tests agents/*/tests -q -p no:warnings
+	$(PYTHON) -m pytest shared/tests agents/*/tests tests/integration -q -p no:warnings
 
 # ===================== Linting & Type Checking =====================
 lint:

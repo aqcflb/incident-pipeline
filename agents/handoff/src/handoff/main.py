@@ -349,7 +349,7 @@ class HandoffAgent:
                 }
             })
 
-        mensagem = {
+        mensagem: dict[str, Any] = {
             "cardsV2": [{
                 "cardId": "incidente",
                 "card": {
