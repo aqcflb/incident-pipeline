@@ -64,6 +64,7 @@ dmypy.json
 data/
 *.log
 *.tmp
+.state/
 
 # OS
 .DS_Store

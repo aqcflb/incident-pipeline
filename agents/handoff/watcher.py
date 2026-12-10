@@ -1,17 +1,31 @@
 #!/usr/bin/env python3
+# ruff: noqa: I001  (sys.path.insert precisa preceder os imports locais)
 """
-File watcher for Handoff agent using polling.
-Watches /data/out for *.classificacao.json files and runs handoff
+Watcher do Handoff: *.classificacao.json -> *.classificacao.handoff.json
+
+Ordem importa: só envia quando o incidente está pronto para entrega, ou seja:
+  - classificação não ambígua  -> pode ir direto;
+  - classificação ambígua      -> espera existir a *.analise.json.
+
+Sem essa espera o handoff dispararia em paralelo com o especialista e o
+ticket sairia sem causa raiz. Enquanto a análise não chega, o arquivo é
+apenas adiado (não marcado como processado).
+
+Alterar CANAIS no ambiente muda os canais; default = slack.
+Estado: /data/.state/processed-handoff.json
 """
+import json
 import logging
+import os
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, "/app/agents/handoff/src")
 
 from handoff.main import HandoffAgent
-from agent_shared.schemas import HandoffConfig, AgenteRole
+
+from agent_shared.schemas import AgenteRole, HandoffConfig
+from agent_shared.watcher import rodar_watcher
 
 logging.basicConfig(
     level=logging.INFO,
@@ -19,48 +33,56 @@ logging.basicConfig(
 )
 logger = logging.getLogger("handoff-watcher")
 
-IN_DIR = Path("/data/out")
+DATA_DIR = Path(os.getenv("OUTPUT_PATH", "/data/out"))
+STATE_DIR = Path(os.getenv("STATE_PATH", "/data/.state"))
 
+canais = [c.strip() for c in os.getenv("CANAIS", "slack").split(",") if c.strip()]
 
-def main():
-    logger.info(f"Starting handoff watcher on {IN_DIR}")
-    IN_DIR.mkdir(parents=True, exist_ok=True)
-
-    config = HandoffConfig(
+agente = HandoffAgent(
+    HandoffConfig(
         role=AgenteRole.HANDOFF,
-        input_path="/data/in",
-        output_path="/data/out",
-        canais=["slack", "jira"],
-        slack_webhook_url="",
-        jira_project_key="INC",
-        log_level="INFO"
+        input_path=str(DATA_DIR),
+        output_path=str(DATA_DIR),
+        canais=[c for c in canais if c in ("jira", "slack", "email", "teams")],
+        slack_webhook_url=os.getenv("SLACK_WEBHOOK_URL", ""),
+        jira_project_key=os.getenv("JIRA_PROJECT_KEY", "INC"),
+        log_level="INFO",
     )
-    agent = HandoffAgent(config)
+)
 
-    processed = set()
 
-    while True:
-        try:
-            for classif_path in IN_DIR.glob("*.classificacao.json"):
-                if classif_path in processed:
-                    continue
-                if not classif_path.is_file():
-                    continue
-                
-                analise_path = classif_path.with_name(classif_path.stem + ".analise.json")
-                
-                logger.info(f"Processing handoff for {classif_path}")
-                try:
-                    agent.processar(classif_path, analise_path if analise_path.exists() else None)
-                    logger.info(f"Completed handoff: {classif_path}")
-                    processed.add(classif_path)
-                except Exception as e:
-                    logger.error(f"Failed to process {classif_path}: {e}")
-                    
-        except Exception as e:
-            logger.error(f"Error in watcher loop: {e}")
-            
-        time.sleep(2)
+def caminho_analise(classif_path: Path) -> Path:
+    # "<x>_limpo.classificacao.json" -> "<x>_limpo.classificacao.analise.json"
+    return classif_path.with_name(classif_path.stem + ".analise.json")
+
+
+def deve_processar(classif_path: Path) -> bool:
+    with open(classif_path, encoding="utf-8") as f:
+        dados = json.load(f)
+    if dados.get("ambíguo") is not True:
+        return True
+    if caminho_analise(classif_path).exists():
+        return True
+    logger.debug("aguardando analise do especialista para %s", classif_path.name)
+    return False
+
+
+def processar(classif_path: Path) -> None:
+    analise = caminho_analise(classif_path)
+    agente.processar(classif_path, analise if analise.exists() else None)
+
+
+def main() -> None:
+    rodar_watcher(
+        agent_name="handoff",
+        diretorio=DATA_DIR,
+        padrao="*.classificacao.json",
+        processar=processar,
+        estado_path=STATE_DIR / "processed-handoff.json",
+        deve_processar=deve_processar,
+        porta_health=int(os.getenv("HEALTH_PORT", "8080")),
+        logger=logger,
+    )
 
 
 if __name__ == "__main__":

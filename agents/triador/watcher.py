@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
+# ruff: noqa: I001  (sys.path.insert precisa preceder os imports locais)
 """
-File watcher for Triador agent using polling.
-Watches /data/out for *_limpo.txt files and runs triador
+Watcher do Triador: /data/out/*_limpo.txt -> *.classificacao.json
+
+Ignora *_limpo.classificacao*.json (saídas próprias) para não entrar em laço.
+Estado: /data/.state/processed-triador.json
 """
 import logging
+import os
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, "/app/agents/triador/src")
 
 from triador.main import TriadorAgent
-from agent_shared.schemas import TriadorConfig, AgenteRole
+
+from agent_shared.schemas import AgenteRole, TriadorConfig
+from agent_shared.watcher import rodar_watcher
 
 logging.basicConfig(
     level=logging.INFO,
@@ -19,45 +24,38 @@ logging.basicConfig(
 )
 logger = logging.getLogger("triador-watcher")
 
-IN_DIR = Path("/data/out")
+DATA_DIR = Path(os.getenv("OUTPUT_PATH", "/data/out"))
+STATE_DIR = Path(os.getenv("STATE_PATH", "/data/.state"))
 
-
-def main():
-    logger.info(f"Starting triador watcher on {IN_DIR}")
-    IN_DIR.mkdir(parents=True, exist_ok=True)
-
-    config = TriadorConfig(
+agente = TriadorAgent(
+    TriadorConfig(
         role=AgenteRole.TRIADOR,
-        input_path="/data/in",
-        output_path="/data/out",
-        modelo_classificacao="keyword",
-        threshold_confianca=0.7,
-        log_level="INFO"
+        input_path=str(DATA_DIR),
+        output_path=str(DATA_DIR),
+        modelo_classificacao=os.getenv("MODELO_CLASSIFICACAO", "keyword"),
+        threshold_confianca=float(os.getenv("THRESHOLD_CONFIANCA", "0.7")),
+        log_level="INFO",
     )
-    agent = TriadorAgent(config)
+)
 
-    processed = set()
+# O triador grava "<stem>.classificacao.json"; sem este filtro o glob
+# *_limpo*.txt casaria com "x_limpo.classificacao.txt" e afins.
+def deve_processar(caminho: Path) -> bool:
+    nome = caminho.name
+    return nome.endswith("_limpo.txt") and ".classificacao" not in nome
 
-    while True:
-        try:
-            for limpo_path in IN_DIR.glob("*_limpo.txt"):
-                if limpo_path in processed:
-                    continue
-                if not limpo_path.is_file():
-                    continue
-                
-                logger.info(f"Processing {limpo_path}")
-                try:
-                    agent.processar(limpo_path)
-                    logger.info(f"Completed triagem: {limpo_path}")
-                    processed.add(limpo_path)
-                except Exception as e:
-                    logger.error(f"Failed to process {limpo_path}: {e}")
-                    
-        except Exception as e:
-            logger.error(f"Error in watcher loop: {e}")
-            
-        time.sleep(2)
+
+def main() -> None:
+    rodar_watcher(
+        agent_name="triador",
+        diretorio=DATA_DIR,
+        padrao="*.txt",
+        processar=agente.processar,
+        estado_path=STATE_DIR / "processed-triador.json",
+        deve_processar=deve_processar,
+        porta_health=int(os.getenv("HEALTH_PORT", "8080")),
+        logger=logger,
+    )
 
 
 if __name__ == "__main__":

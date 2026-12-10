@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
+# ruff: noqa: I001  (sys.path.insert precisa preceder os imports locais)
 """
-File watcher for Redator agent using polling.
-Watches /data/in for bruto*.txt files and runs redator to produce /data/out/limpo.txt
+Watcher do Redator: /data/in/bruto*.txt -> /data/out/*_limpo.txt
+
+Estado de idempotência em /data/.state/processed-redator.json.
 """
 import logging
+import os
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, "/app/agents/redator/src")
 
 from redator.main import RedatorAgent
-from agent_shared.schemas import RedatorConfig, AgenteRole
+
+from agent_shared.schemas import AgenteRole, RedatorConfig
+from agent_shared.watcher import rodar_watcher
 
 logging.basicConfig(
     level=logging.INFO,
@@ -19,48 +23,35 @@ logging.basicConfig(
 )
 logger = logging.getLogger("redator-watcher")
 
-IN_DIR = Path("/data/in")
-OUT_DIR = Path("/data/out")
+IN_DIR = Path(os.getenv("INPUT_PATH", "/data/in"))
+OUT_DIR = Path(os.getenv("OUTPUT_PATH", "/data/out"))
+STATE_DIR = Path(os.getenv("STATE_PATH", "/data/.state"))
 
-
-def main():
-    logger.info(f"Starting redator watcher on {IN_DIR}")
-    IN_DIR.mkdir(parents=True, exist_ok=True)
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-
-    config = RedatorConfig(
+agente = RedatorAgent(
+    RedatorConfig(
         role=AgenteRole.REDATOR,
-        input_path="/data/in",
-        output_path="/data/out",
-        log_level="INFO"
+        input_path=str(IN_DIR),
+        output_path=str(OUT_DIR),
+        log_level="INFO",
     )
-    agent = RedatorAgent(config)
+)
 
-    processed = set()
 
-    while True:
-        try:
-            for bruto_path in IN_DIR.glob("bruto*.txt"):
-                if bruto_path in processed:
-                    continue
-                if not bruto_path.is_file():
-                    continue
-                
-                logger.info(f"Processing {bruto_path}")
-                pipeline_id = bruto_path.stem
-                limpo_path = OUT_DIR / f"{pipeline_id}_limpo.txt"
-                
-                try:
-                    agent.processar(bruto_path, limpo_path)
-                    logger.info(f"Completed redacao: {bruto_path} -> {limpo_path}")
-                    processed.add(bruto_path)
-                except Exception as e:
-                    logger.error(f"Failed to process {bruto_path}: {e}")
-                    
-        except Exception as e:
-            logger.error(f"Error in watcher loop: {e}")
-            
-        time.sleep(2)
+def processar(bruto_path: Path) -> None:
+    limpo_path = OUT_DIR / f"{bruto_path.stem}_limpo.txt"
+    agente.processar(bruto_path, limpo_path)
+
+
+def main() -> None:
+    rodar_watcher(
+        agent_name="redator",
+        diretorio=IN_DIR,
+        padrao="bruto*.txt",
+        processar=processar,
+        estado_path=STATE_DIR / "processed-redator.json",
+        porta_health=int(os.getenv("HEALTH_PORT", "8080")),
+        logger=logger,
+    )
 
 
 if __name__ == "__main__":

@@ -130,20 +130,9 @@ services:
     profiles:
       - agents
 
-  # File watcher to trigger pipeline
-  watcher:
-    image: python:3.11-slim
-    volumes:
-      - ./data:/data
-      - ./scripts:/scripts:ro
-    command: python /scripts/watch_and_process.py
-    depends_on:
-      - redator
-      - triador
-      - especialista
-      - handoff
-    profiles:
-      - watcher
+  # Não há serviço "watcher" separado: cada agente já roda o próprio watcher
+  # (ENTRYPOINT do Dockerfile) com idempotência em /data/.state. Um watcher
+  # centralizado duplicaria o processamento.
 
 volumes:
   minio-data:

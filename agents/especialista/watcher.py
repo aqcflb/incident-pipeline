@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
+# ruff: noqa: I001  (sys.path.insert precisa preceder os imports locais)
 """
-File watcher for Especialista agent using polling.
-Watches /data/out for *.classificacao.json files with ambíguo=true
+Watcher do Especialista: *.classificacao.json com ambíguo=true -> *.analise.json
+
+O handoff só envia depois que esta análise existir (ver watcher do handoff),
+por isso a ordem do pipeline é garantida mesmo com os agentes em pods distintos.
+Estado: /data/.state/processed-especialista.json
 """
 import json
 import logging
+import os
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, "/app/agents/especialista/src")
 
 from especialista.main import EspecialistaAgent
-from agent_shared.schemas import EspecialistaConfig, AgenteRole
+
+from agent_shared.schemas import AgenteRole, EspecialistaConfig
+from agent_shared.watcher import rodar_watcher
 
 logging.basicConfig(
     level=logging.INFO,
@@ -20,54 +26,38 @@ logging.basicConfig(
 )
 logger = logging.getLogger("especialista-watcher")
 
-IN_DIR = Path("/data/out")
+DATA_DIR = Path(os.getenv("OUTPUT_PATH", "/data/out"))
+STATE_DIR = Path(os.getenv("STATE_PATH", "/data/.state"))
 
-
-def main():
-    logger.info(f"Starting especialista watcher on {IN_DIR}")
-    IN_DIR.mkdir(parents=True, exist_ok=True)
-
-    config = EspecialistaConfig(
+agente = EspecialistaAgent(
+    EspecialistaConfig(
         role=AgenteRole.ESPECIALISTA,
-        input_path="/data/in",
-        output_path="/data/out",
-        usar_llm=False,
-        modelo_llm="gpt-4",
-        log_level="INFO"
+        input_path=str(DATA_DIR),
+        output_path=str(DATA_DIR),
+        usar_llm=os.getenv("USAR_LLM", "false").lower() == "true",
+        modelo_llm=os.getenv("MODELO_LLM", "gpt-4"),
+        log_level="INFO",
     )
-    agent = EspecialistaAgent(config)
+)
 
-    processed = set()
 
-    while True:
-        try:
-            for classif_path in IN_DIR.glob("*.classificacao.json"):
-                if classif_path in processed:
-                    continue
-                if not classif_path.is_file():
-                    continue
-                
-                # Check if ambíguo
-                try:
-                    with open(classif_path) as f:
-                        data = json.load(f)
-                    if data.get("ambíguo") != True:
-                        continue
-                except Exception:
-                    continue
-                
-                logger.info(f"Processing {classif_path}")
-                try:
-                    agent.processar(classif_path)
-                    logger.info(f"Completed analise: {classif_path}")
-                    processed.add(classif_path)
-                except Exception as e:
-                    logger.error(f"Failed to process {classif_path}: {e}")
-                    
-        except Exception as e:
-            logger.error(f"Error in watcher loop: {e}")
-            
-        time.sleep(2)
+def eh_ambiguo(classif_path: Path) -> bool:
+    with open(classif_path, encoding="utf-8") as f:
+        dados = json.load(f)
+    return dados.get("ambíguo") is True
+
+
+def main() -> None:
+    rodar_watcher(
+        agent_name="especialista",
+        diretorio=DATA_DIR,
+        padrao="*.classificacao.json",
+        processar=agente.processar,
+        estado_path=STATE_DIR / "processed-especialista.json",
+        deve_processar=eh_ambiguo,
+        porta_health=int(os.getenv("HEALTH_PORT", "8080")),
+        logger=logger,
+    )
 
 
 if __name__ == "__main__":
