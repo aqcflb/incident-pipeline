@@ -4,7 +4,9 @@ Shared utilities for all agents.
 import hashlib
 import json
 import logging
+import os
 import re
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -44,15 +46,29 @@ def gerar_pipeline_id(conteudo: str) -> str:
 
 
 def salvar_json(caminho: str | Path, dados: dict | BaseModel) -> None:
-    """Salva dados como JSON formatado."""
+    """
+    Salva dados como JSON formatado, de forma ATÔMICA.
+
+    O JSON é o canal entre agentes: o próximo watcher pode abrir o arquivo a
+    qualquer instante. Escrever direto no destino expõe um arquivo pela metade
+    (JSONDecodeError no consumidor, que então pula o incidente). Aqui a escrita
+    vai para um temporário no mesmo diretório e é publicada com os.replace,
+    que é atômico dentro do mesmo filesystem.
+    """
     caminho = Path(caminho)
     caminho.parent.mkdir(parents=True, exist_ok=True)
 
     if hasattr(dados, "model_dump"):
         dados = dados.model_dump(mode="json")
 
-    with open(caminho, "w", encoding="utf-8") as f:
-        json.dump(dados, f, ensure_ascii=False, indent=2, default=str)
+    fd, tmp = tempfile.mkstemp(dir=str(caminho.parent), prefix=f".{caminho.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(dados, f, ensure_ascii=False, indent=2, default=str)
+        os.replace(tmp, caminho)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def carregar_json(caminho: str | Path, modelo: type | None = None) -> Any:

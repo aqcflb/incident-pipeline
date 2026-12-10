@@ -1,0 +1,237 @@
+# Backlog — ciclo de refactor pós v0.1.0
+
+Estado: `main` em `640e8f3` + correções da auditoria de corretude (não commitadas
+no momento em que este arquivo foi escrito). 106 testes, `make e2e` validando
+entrega real. Tag `v0.1.0` local, **não publicada** (push da tag dispara
+`deploy-prod`).
+
+## Corrigido depois da auditoria (2026-12-10)
+
+Estes vieram da auditoria de corretude e estão resolvidos, cada um com teste de
+regressão em `shared/tests/test_regressoes.py`:
+
+| Item | O que era | Correção |
+|------|-----------|----------|
+| Vazamento de segredo | `record.json` gravava `bruto.conteudo` **não redatado** no PVC compartilhado — o segredo removido do `.txt` continuava legível | `BrutoInput.conteudo` agora é opcional e o Redator grava só `metadata["bruto_ref"]` |
+| Handoff silencioso | nenhum canal entregue → retornava dict de erro, watcher marcava como processado, incidente morria sem ticket e sem retry | `HandoffNaoEntregue` levantada; watcher não marca e retenta |
+| Imagem sem canal | `slack-sdk`/`jira` são extras; Dockerfile instalava sem extras → prod **nunca** entregaria | `pip install -e './agents/handoff[slack,jira]'` |
+| Escrita não atômica | `salvar_json` e o `.txt` do redator expunham arquivo pela metade (reproduzido: 23 `JSONDecodeError`) | tmp + `os.replace` nos dois; 0 truncamentos |
+| Estado perdendo chaves | duas réplicas sobrescreviam o arquivo inteiro (lost update) | `_salvar` relê o disco e faz merge; chave recém-marcada protegida da poda |
+| Filtro engolindo arquivo | exceção em `deve_processar` (JSON truncado) pulava o incidente para sempre | conta falha e entra em backoff |
+| Redator sem dir de saída | `mountPath: /data` esconde o `/data/out` da imagem → `FileNotFoundError` | `mkdir(parents=True)` antes de gravar |
+| e2e falso-verde | validava existência de arquivo, passava com 0 entregas | sobe webhook local e exige mensagem recebida |
+
+Ainda aberto da auditoria (P0/P1 abaixo): **B-01** (duplicação entre réplicas),
+**B-03** (record/id não fecham), **B-02** (parcialmente: falta o "settle" para
+arquivo ainda em escrita), **B-04** (UnboundLocalError no especialista),
+**B-05** (especialista em 0 réplicas), e os itens #6/#7/#9 do relatório.
+
+---
+
+Cada item traz a evidência que o sustenta. Nada aqui é hipótese: os itens com
+"reproduzido" foram executados contra o código desta árvore.
+
+---
+
+## P0 — corretude (o pipeline mente sobre seu próprio estado)
+
+### B-01 · Handoff duplica tickets com múltiplas réplicas
+**Evidência:** estado de idempotência é um arquivo por pod
+(`/data/.state/processed-handoff.json`). O overlay prod roda `replicas: 3`
+para o handoff, 3 para redator/triador e 2 para o especialista
+(`k8s/overlays/prod/kustomization.yaml:16,37,58,79`). Três pods varrem o mesmo
+PVC, cada um com seu próprio arquivo de estado: os três podem pegar a mesma
+classificação e abrir três issues no Jira.
+
+**Por que P0:** é o único item que causa dano externo visível (ticket
+duplicado, mensagem duplicada no Slack). É também o motivo de a tag não ter
+sido publicada.
+
+**Opções, da mais barata à mais estrutural:**
+1. Prod com `replicas: 1` por agente até existir coordenação (5 min de mudança).
+2. Estado compartilhado: mover a chave de dedup para um único arquivo com
+   `flock`/`O_EXCL` por chave (funciona em PVC RWO, não em RWM por vários nodes).
+3. Fila real (Kafka) com consumer group — só quando o item 2 não bastar.
+
+**Aceite:** dois pods do handoff, mesma classificação, exatamente um
+`*.handoff.json` e uma chamada ao canal.
+
+### B-02 · `salvar_json` não é atômico → leitor pode ler JSON truncado
+**Evidência:** `shared/src/agent_shared/utils.py` — `open(caminho, "w")`
+seguido de `json.dump`. O watcher seguinte faz `glob` no mesmo diretório e abre
+o arquivo enquanto a escrita acontece. Reproduzido: 200 leituras concorrentes a
+20 escritas produziram **23 `JSONDecodeError`**.
+
+**Impacto:** o especialista/handoff pode engolir uma classificação válida
+(o `except` do filtro só loga `warning` e tenta de novo depois), aparecendo
+como "incidente que nunca foi analisado".
+
+**Correção:** escrever em `arquivo.tmp` no mesmo diretório + `os.replace`
+(atômico). O `state.py` já faz exatamente isso — é só aplicar o mesmo padrão.
+
+**Aceite:** teste de concorrência (escritor + leitor em threads) sem nenhum
+`JSONDecodeError`; nenhum `.tmp` órfão ao final.
+
+### B-03 · `record.json` para em `redacted` e a correlação por `pipeline_id` não liga
+**Evidência:** no `make e2e`, o `bruto_001_limpo.record.json` termina com
+`status: "redacted"`, `classificacao: null`, `analise: null`, `handoff: null`.
+Causa: o triador é alimentado com `bruto_001_limpo.txt` (não `.record.json`),
+então seu bloco `if entrada_path.suffix == ".json"` nunca roda e ele não
+atualiza o record. O especialista e o handoff também nunca acham o record.
+
+Além disso o id não fecha:
+```
+record.pipeline_id      : pipe-...51971-0ae5026c64fd-0001
+classificacao.limpo_id  : pipe-...52661-1542d8ba5d59-0001   # diferente
+```
+O triador chama `gerar_pipeline_id(conteudo)` de novo em vez de propagar o id
+que recebeu.
+
+**Consequência:** `PipelineRecord` — o objeto desenhado para rastrear o
+incidente ponta a ponta — não funciona. É a razão de o "histórico" prometido
+não existir nem em disco.
+
+**Correção:** watcher do triador consome o `*.record.json` (o `processar` já
+tem o caminho para `.json`), ou o redator passa a gravar o id num sidecar lido
+pelo triador. Decidir qual, e propagar o id em vez de recriar.
+
+**Aceite:** depois de um incidente, `record.status == "handoff_sent"` e o
+`pipeline_id` idêntico em record, classificação, análise e handoff.
+
+### B-04 · `UnboundLocalError` no especialista quando o input é `*.record.json` não-válido
+**Evidência reproduzida:**
+```
+$ python3 -m especialista x.record.json
+ERROR ... Falha na análise: cannot access local variable 'record' where it is not associated with a value
+```
+`agents/especialista/src/especialista/main.py:420`: o bloco
+`if entrada_path.name.endswith(".record.json")` usa `record`, mas `record` só
+existe se o `try` de cima tiver sucesso carregando `PipelineRecord`.
+
+**Correção:** guardar a referência que o `try` produziu (`record = None`
+inicial e usar `if record is not None`), em vez de testar o nome do arquivo.
+
+**Aceite:** teste com `.record.json` que não valida como `PipelineRecord`
+não levanta exceção e cai no caminho de classificação direta.
+
+### B-05 · Especialista com 0 réplicas em dev: classificação ambígua nunca é analisada
+**Evidência:** `k8s/base/especialista-deployment.yaml:10` tem `replicas: 0`, e
+`k8s/overlays/dev/kustomization.yaml:58` repete `replicas: 0`. O handoff
+agora **espera** a `*.analise.json` existir antes de processar classificação
+ambígua (f244b01). Em dev, com o especialista desligado, todo incidente
+ambíguo fica parado para sempre.
+
+**Correção:** dev com `replicas: 1` (o `usar_llm: false` do overlay já evita
+custo de LLM), ou o handoff tratar "ambíguo sem análise após timeout" como
+caso explícito e não silencioso.
+
+**Aceite:** em dev, um `bruto*.txt` ambíguo chega ao handoff.
+
+---
+
+## P1 — contrato e ergonomia
+
+### B-06 · Campo `ambíguo` com acento na API e no JSON
+**Evidência:** `shared/src/agent_shared/schemas.py:77`. A chave serializada é
+`"ambíguo"`, o atributo é `classificacao.ambíguo`. Qualquer integração externa
+(ou `getattr(obj, "ambiguo")`) falha:
+```
+>>> getattr(c, "ambiguo")  -> AttributeError
+>>> json.dumps({'ambíguo': True}) -> {"ambíguo": true}
+```
+Também obriga `# noqa`/escape em qualquer ferramenta que não seja UTF-8.
+
+**Correção:** renomear para `ambiguo` com alias de compatibilidade
+(`Field(serialization_alias=...)` + `populate_by_name`) ou aceitar os dois na
+desserialização por uma versão e então remover. É mudança de contrato: exige
+nota de migração e teste com JSON antigo (o PVC tem artefatos com a chave
+antiga).
+
+### B-07 · `datetime.utcnow()` deprecado em toda a base
+**Evidência:** 89 `DeprecationWarning` nos testes; `schemas.py` usa
+`datetime.utcnow` em todos os `default_factory`. Em Python 3.12+ isso está
+deprecado e sai numa versão futura.
+
+**Correção:** `datetime.now(UTC)`. Cuidado: os campos são `datetime` *naive*
+hoje; trocar para aware muda o ISO gravado (`+00:00`) e pode quebrar
+comparações existentes. Decidir naive-vs-aware de uma vez e documentar.
+
+### B-08 · 14 erros de mypy, todos pré-existentes
+**Evidência:** `make typecheck` → 14 erros em 4 arquivos. Dois grupos:
+imports opcionais sem stub (`jira`, `slack_sdk`, `openai`, `anthropic`,
+`sklearn`, `joblib`, `trufflehog3`) e tipos realmente frouxos
+(`SMTP.login(str | None)`, `redacoes_trufflehog` sem anotação,
+`max(scores, key=scores.get)`).
+
+**Correção:** `[[tool.mypy.overrides]]` com `ignore_missing_imports` para os
+opcionais + anotar os quatro casos reais. Objetivo: `make typecheck` verde para
+entrar no CI como gate.
+
+### B-09 · Ruff: 17 avisos `BLE001` (except genérico)
+**Evidência:** `make lint` → 17 erros, todos `Do not catch blind exception`.
+Muitos são legítimos (o watcher não pode morrer), mas a política não está
+declarada — hoje é ruído que esconde um `except` novo e errado.
+
+**Correção:** declarar a política em `pyproject.toml` (per-file-ignores para
+os watchers e para `*_enviar_*`, que precisam degradar por canal) e manter
+`BLE001` ativo no resto.
+
+---
+
+## P2 — o que falta para o produto ser útil de verdade
+
+### B-10 · Nenhuma métrica Prometheus existe
+**Evidência:** o README documenta `agent_pipeline_processed_total`,
+`agent_pipeline_duration_seconds_bucket`, `agent_redator_redactions_total`,
+`agent_triador_classifications_total`, `agent_handoff_sent_total` — e nenhuma
+é emitida: não há `prometheus_client` em nenhuma dependência,
+`monitoring/prometheus.yml` existe mas não há endpoint `/metrics`.
+
+**Correção:** `/metrics` ao lado do `/health` (mesmo servidor de health já
+existe), instrumentar os três pontos que já têm contador interno
+(`Varredura.stats()`), e remover do README o que não for implementado — doc que
+promete métrica inexistente é pior que doc sem métrica.
+
+### B-11 · Qualidade da classificação é uma heurística frágil
+**Evidência:** o caso de teste do próprio repo (`DAG ... failed`,
+`Scheduler heartbeat missed`) sai `confianca: 0.39` e `ambíguo: true`, apesar de
+ser claramente Airflow. A confiança é `max_score / (n_palavras_dominio * 0.3)`,
+que pune domínios com vocabulário grande. `tags` também repete
+(`["dag","scheduler","scheduler"]`).
+
+**Correção:** normalizar por presença de palavras distintas (e não ocorrências),
+deduplicar tags, e calibrar o threshold com um conjunto rotulado pequeno. Sem
+isso o especialista roda em quase tudo e o custo LLM explode.
+
+### B-12 · Cobertura dos agentes em 48–56%
+**Evidência:** medido. Os caminhos sem teste são justamente os que quebraram
+(B-03, B-04): leitura de record, escrita de record, caminho CLI.
+Meta: 80% nesses quatro módulos, com teste de contrato entre etapas
+(produtor grava → consumidor lê o mesmo arquivo).
+
+---
+
+## Fora de escopo deste ciclo
+
+- S3/Kafka (ADR 002 Fase 2). Continua bloqueado apenas por B-01/B-05, não por
+  volume. Retomar quando o PVC RWO ou a retenção doerem de verdade.
+- HPA/KEDA (ADR 005): depende de B-01 resolvido, senão escala a duplicação.
+- SealedSecrets/Vault (ADR 004): hoje os secrets são vazios no kustomize e não
+  há prod no ar.
+
+---
+
+## Ordem sugerida
+
+1. **B-02** (atômico) — 30 min, elimina uma classe inteira de falha silenciosa.
+2. **B-04** (UnboundLocalError) — 15 min, bug com reprodução pronta.
+3. **B-05** (dev com especialista) — 5 min, destrava o fluxo em dev.
+4. **B-03** (record/id) — o maior valor de diagnóstico; fazer junto com B-12
+   para o teste nascer com a correção.
+5. **B-01** (duplicação) — antes de qualquer deploy-prod. Curto prazo:
+   `replicas: 1`; a solução real depende da decisão de fila.
+6. **B-08/B-09** (mypy/ruff verdes) — para o CI virar gate.
+7. **B-11** (classificação) — antes de ligar LLM de verdade, senão custo.
+8. **B-10** (métricas) — junto com B-07, ao mexer no servidor de health.
+9. **B-06** (campo acentuado) — por último entre os contratos: é mudança de
+   formato e o PVC pode ter artefatos antigos.

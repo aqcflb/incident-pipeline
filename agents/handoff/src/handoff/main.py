@@ -15,6 +15,7 @@ import sys
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
+from typing import Any
 
 from agent_shared.schemas import (
     AgenteRole,
@@ -37,14 +38,21 @@ from agent_shared.utils import (
 logger = setup_logging("INFO", "handoff")
 
 
+class HandoffNaoEntregue(RuntimeError):
+    """Nenhum canal entregou o incidente. Levantar deixa o watcher retentar."""
+
+
 class HandoffAgent:
     """Agente responsável por enviar incidentes para times."""
 
     def __init__(self, config: HandoffConfig):
         self.config = config
         self.canais = config.canais
-        self.jira_client = None
-        self.slack_client = None
+        # Tipos Any: as libs (jira/slack_sdk) são extras opcionais, ausentes
+        # na imagem base. Anotar como None fixaria o tipo e quebraria o mypy
+        # quando o extra estiver instalado.
+        self.jira_client: Any = None
+        self.slack_client: Any = None
 
         self._init_clients()
 
@@ -228,9 +236,12 @@ class HandoffAgent:
         smtp_user = os.getenv("SMTP_USER")
         smtp_pass = os.getenv("SMTP_PASS")
         email_from = os.getenv("EMAIL_FROM")
-        email_to = os.getenv("EMAIL_TO", "").split(",")
+        # split de "" devolve [""]; filtrar evita "config completa" com 0 destinatário
+        email_to = [e.strip() for e in os.getenv("EMAIL_TO", "").split(",") if e.strip()]
 
-        if not all([smtp_host, smtp_user, smtp_pass, email_from, email_to]):
+        # Teste explícito de None (o `all([...])` não estreita os tipos para o
+        # mypy e deixava passar str | None para o SMTP).
+        if not (smtp_host and smtp_user and smtp_pass and email_from and email_to):
             return {"status": "skipped", "reason": "Config SMTP incompleta"}
 
         try:
@@ -274,7 +285,7 @@ class HandoffAgent:
             return {"status": "skipped", "reason": "Teams webhook não configurado"}
 
         try:
-            card = {
+            card: dict[str, Any] = {
                 "@type": "MessageCard",
                 "@context": "http://schema.org/extensions",
                 "themeColor": {
@@ -303,6 +314,74 @@ class HandoffAgent:
             logger.error(f"Erro ao enviar Teams: {e}")
             return {"status": "error", "error": str(e)}
 
+    def _enviar_google_chat(self, payload: HandoffPayload) -> dict:
+        """
+        Envia para o Google Chat via webhook de entrada.
+
+        O webhook aceita POST com {"text": ...} ou {"cardsV2": [...]}; sucesso é
+        HTTP 200 com o Message em JSON. Não há SDK — é só requests, que já é
+        dependência deste agente (diferente do Slack, que exigia extra).
+        """
+        import os
+
+        import requests
+
+        webhook = os.getenv("GOOGLE_CHAT_WEBHOOK_URL") or self.config.google_chat_webhook_url
+        if not webhook:
+            return {"status": "skipped", "reason": "GOOGLE_CHAT_WEBHOOK_URL não configurado"}
+
+        # payload.titulo já começa com o emoji da severidade (montado em
+        # _montar_payload); repetir aqui produzia "🟠 🟠 [AIRFLOW] High".
+
+        # Chat tem limite de 32.000 bytes por mensagem (conteúdo + cards).
+        # Cortamos o texto com folga e deixamos o resto no payload salvo em disco.
+        widgets = [{"textParagraph": {"text": payload.descricao[:6000]}}]
+        if payload.acoes_imediatas:
+            widgets.append({
+                "textParagraph": {
+                    "text": "".join(f"• {a}<br>" for a in payload.acoes_imediatas[:10])
+                }
+            })
+        if payload.referencias:
+            widgets.append({
+                "textParagraph": {
+                    "text": "".join(f'<a href="{r}">{r}</a><br>' for r in payload.referencias[:5])
+                }
+            })
+
+        mensagem = {
+            "cardsV2": [{
+                "cardId": "incidente",
+                "card": {
+                    "header": {
+                        "title": payload.titulo,
+                        "subtitle": (
+                            f"{payload.dominio.value} · {payload.severidade.value}"
+                        ),
+                    },
+                    "sections": [{
+                        "header": "Incidente",
+                        "widgets": widgets,
+                    }],
+                },
+            }]
+        }
+
+        try:
+            resposta = requests.post(webhook, json=mensagem, timeout=15)
+            if resposta.status_code != 200:
+                # Webhook do Chat devolve 4xx com corpo explicando o motivo
+                # (webhook revogado, sala apagada, payload inválido).
+                return {
+                    "status": "error",
+                    "error": f"HTTP {resposta.status_code}: {resposta.text[:300]}",
+                }
+            logger.info("Mensagem Google Chat enviada")
+            return {"status": "success"}
+        except Exception as e:
+            logger.error(f"Erro ao enviar Google Chat: {e}")
+            return {"status": "error", "error": str(e)}
+
     def processar(
         self,
         arquivo_classificacao: str | Path,
@@ -323,25 +402,38 @@ class HandoffAgent:
 
         logger.info(f"Iniciando handoff: {entrada_path}")
 
-        # Carrega classificação e conteúdo
+        # Carrega classificação e conteúdo.
+        record: PipelineRecord | None = None
         if entrada_path.suffix == ".json":
             try:
                 record = carregar_json(entrada_path, PipelineRecord)
-                classificacao = record.classificacao
-                conteudo = record.limpo.conteudo if record.limpo else record.bruto.conteudo
-                pipeline_id = record.pipeline_id
             except Exception:
+                record = None
+
+            # Um record recém-saído do Redator tem classificacao=None. Usar
+            # record.classificacao cegamente entregava None ao _montar_payload
+            # (AttributeError em .severidade) — por isso o teste é explícito.
+            if record is not None and record.classificacao is not None:
+                classificacao = record.classificacao
+                # O bruto não é persistido (carregaria segredos); só o limpo.
+                conteudo = record.limpo.conteudo if record.limpo else (record.bruto.conteudo or "")
+                pipeline_id = record.pipeline_id
+            else:
                 classificacao = carregar_json(entrada_path, ClassificacaoOutput)
                 conteudo = ""
                 pipeline_id = classificacao.limpo_id
         else:
             raise ValueError("Arquivo deve ser .json")
 
+        # O id de correlação do incidente. Hoje não é propagado para o payload
+        # (ver B-03 no backlog); fica no log para rastrear o artefato.
+        logger.info(f"handoff pipeline_id={pipeline_id}")
+
         # Carrega análise se existir
         analise = None
         if analise_path and analise_path.exists():
             analise = carregar_json(analise_path, AnaliseEspecialistaOutput)
-        elif 'record' in locals() and record and record.analise:
+        elif record is not None and record.analise:
             analise = record.analise
 
         # Monta payload
@@ -363,15 +455,32 @@ class HandoffAgent:
                 resultados["email"] = self._enviar_email(payload)
             elif canal == "teams":
                 resultados["teams"] = self._enviar_teams(payload)
+            elif canal == "google_chat":
+                resultados["google_chat"] = self._enviar_google_chat(payload)
             else:
                 resultados[canal] = {"status": "skipped", "reason": "Canal não suportado"}
 
         # Log resumo
         sucessos = [k for k, v in resultados.items() if v.get("status") == "success"]
-        logger.info(f"Handoff concluído: {len(sucessos)}/{len(resultados)} canais com sucesso")
+        falhas = [k for k, v in resultados.items() if v.get("status") == "error"]
+        pulados = [k for k, v in resultados.items() if v.get("status") == "skipped"]
+        logger.info(
+            f"Handoff: {len(sucessos)} sucesso, {len(falhas)} erro, "
+            f"{len(pulados)} pulado (de {len(resultados)} canais)"
+        )
+
+        # Nenhum canal entregou = o incidente NÃO foi handoffado. Isso precisa
+        # levantar, e não retornar dict de erro: o watcher marca o arquivo como
+        # processado quando `processar` não levanta, e o incidente morreria em
+        # silêncio (sem ticket e sem nova tentativa).
+        if not sucessos:
+            raise HandoffNaoEntregue(
+                f"nenhum canal entregou (falhas={falhas}, pulados={pulados}); "
+                f"config ausente ou credenciais inválidas"
+            )
 
         # Atualiza record se existir
-        if 'record' in locals() and record:
+        if record is not None:
             record = atualizar_pipeline_record(
                 record,
                 StatusProcessamento.HANDOFF_SENT,
@@ -409,7 +518,7 @@ def main() -> int:
     parser.add_argument("--analise", help="Arquivo de análise (.analise.json)")
     parser.add_argument("--config", help="Arquivo de configuração JSON")
     parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
-    parser.add_argument("--canais", nargs="+", choices=["jira", "slack", "email", "teams"],
+    parser.add_argument("--canais", nargs="+", choices=["jira", "slack", "email", "teams", "google_chat"],
                         default=["slack"], help="Canais para envio")
 
     args = parser.parse_args()

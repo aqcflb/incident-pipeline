@@ -64,6 +64,22 @@ class Varredura:
         self._aguardar_ate: dict[str, float] = {}
         self._tentativas: dict[str, int] = {}
 
+    def _registrar_falha(self, caminho: Path, erro: Exception, etapa: str) -> None:
+        """Conta a falha e agenda nova tentativa com backoff exponencial."""
+        self.falhas_sessao += 1
+        try:
+            chave = chave_arquivo(caminho, self.extra_chave(caminho) if self.extra_chave else "")
+        except OSError:
+            chave = str(caminho)  # nem hash dá para calcular; backoff pelo nome
+        n = self._tentativas.get(chave, 0) + 1
+        self._tentativas[chave] = n
+        espera = min(2 ** n, MAX_BACKOFF_SEGUNDOS)
+        self._aguardar_ate[chave] = time.monotonic() + espera
+        self.log.error(
+            "falha (%s) em %s (tentativa %d, nova tentativa em %ds): %s",
+            etapa, caminho, n, espera, erro,
+        )
+
     def stats(self) -> dict[str, Any]:
         return {
             "processados_nesta_sessao": self.processados_sessao,
@@ -82,10 +98,15 @@ class Varredura:
 
             if self.deve_processar is not None:
                 try:
-                    if not self.deve_processar(caminho):
-                        continue
+                    pronto = self.deve_processar(caminho)
                 except Exception as e:  # noqa: BLE001 - filtro não pode matar a varredura
-                    self.log.warning("filtro falhou em %s: %s", caminho, e)
+                    # Filtro quebrado (ex.: JSON truncado do produtor) contava
+                    # como "pular para sempre": uma linha de warning e o
+                    # incidente nunca mais era tentado. Trata como falha
+                    # transiente, com backoff, para ele voltar depois.
+                    self._registrar_falha(caminho, e, "filtro")
+                    continue
+                if not pronto:
                     continue
 
             try:
@@ -106,15 +127,7 @@ class Varredura:
                 self.log.info("processando %s", caminho)
                 self.processar(caminho)
             except Exception as e:  # noqa: BLE001 - agente pode falhar em qualquer coisa
-                self.falhas_sessao += 1
-                n = self._tentativas.get(chave, 0) + 1
-                self._tentativas[chave] = n
-                espera = min(2 ** n, MAX_BACKOFF_SEGUNDOS)
-                self._aguardar_ate[chave] = time.monotonic() + espera
-                self.log.error(
-                    "falha ao processar %s (tentativa %d, nova tentativa em %ds): %s",
-                    caminho, n, espera, e,
-                )
+                self._registrar_falha(caminho, e, "processamento")
                 continue
 
             self.estado.marcar(chave)

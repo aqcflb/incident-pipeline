@@ -43,8 +43,9 @@ agente = HandoffAgent(
         role=AgenteRole.HANDOFF,
         input_path=str(DATA_DIR),
         output_path=str(DATA_DIR),
-        canais=[c for c in canais if c in ("jira", "slack", "email", "teams")],
+        canais=[c for c in canais if c in ("jira", "slack", "email", "teams", "google_chat")],
         slack_webhook_url=os.getenv("SLACK_WEBHOOK_URL", ""),
+        google_chat_webhook_url=os.getenv("GOOGLE_CHAT_WEBHOOK_URL", ""),
         jira_project_key=os.getenv("JIRA_PROJECT_KEY", "INC"),
         log_level="INFO",
     )

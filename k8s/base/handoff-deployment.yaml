@@ -34,12 +34,18 @@ spec:
             - name: OUTPUT_PATH
               value: "/data/out"
             - name: CANAIS
-              value: "slack,jira"
+              value: "google_chat"
             - name: JIRA_PROJECT_KEY
               valueFrom:
                 configMapKeyRef:
                   name: agent-config
                   key: jira-project-key
+                  optional: true
+            - name: GOOGLE_CHAT_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: agent-secrets
+                  key: google-chat-webhook-url
                   optional: true
             - name: SLACK_WEBHOOK_URL
               valueFrom:

@@ -23,6 +23,7 @@ secretGenerator:
   - name: agent-secrets
     literals:
       - slack-webhook-url=
+      - google-chat-webhook-url=
       - jira-url=
       - jira-user=
       - jira-token=

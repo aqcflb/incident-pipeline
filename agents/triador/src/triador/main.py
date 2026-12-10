@@ -121,9 +121,15 @@ class TriadorAgent:
     def _init_ml(self) -> None:
         """Inicializa modelo ML se disponível."""
         try:
+            import importlib.util
+
             import joblib
-            from sklearn.feature_extraction.text import TfidfVectorizer
-            from sklearn.linear_model import LogisticRegression
+
+            # Só há modelo se sklearn estiver instalado (extra "ml"); o import
+            # em si não é usado, por isso a verificação por find_spec em vez
+            # de importar os símbolos e deixá-los sem uso.
+            if importlib.util.find_spec("sklearn") is None:
+                raise ImportError("scikit-learn não instalado")
 
             # Tenta carregar modelo treinado
             model_path = Path(self.config.input_path).parent / "models" / "triador_model.joblib"
@@ -143,7 +149,7 @@ class TriadorAgent:
     def _classificar_keyword(self, texto: str) -> tuple[Dominio, float, list[str]]:
         """Classifica usando keyword matching."""
         texto_lower = texto.lower()
-        scores = {}
+        scores: dict[Dominio, int] = {}
         tags_encontradas = []
 
         for dominio, palavras in PALAVRAS_CHAVE_DOMINIO.items():
@@ -157,7 +163,7 @@ class TriadorAgent:
         if not scores or max(scores.values()) == 0:
             return Dominio.UNKNOWN, 0.0, []
 
-        melhor_dominio = max(scores, key=scores.get)
+        melhor_dominio = max(scores, key=lambda d: scores[d])
         max_score = scores[melhor_dominio]
 
         # Normaliza confiança (heurística simples)
@@ -218,7 +224,8 @@ class TriadorAgent:
         # Carrega conteúdo (pode ser .txt ou .record.json)
         if entrada_path.suffix == ".json":
             record = carregar_json(entrada_path, PipelineRecord)
-            conteudo = record.limpo.conteudo if record.limpo else record.bruto.conteudo
+            # O bruto não é persistido (carregaria segredos); só usamos o limpo.
+            conteudo = record.limpo.conteudo if record.limpo else (record.bruto.conteudo or "")
             pipeline_id = record.pipeline_id
         else:
             conteudo = entrada_path.read_text(encoding="utf-8")

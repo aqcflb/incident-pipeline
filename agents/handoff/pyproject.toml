@@ -17,10 +17,10 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=7.4",
-    "pytest-cov>=4.1",
-    "ruff>=0.1",
-    "mypy>=1.7",
+    "pytest>=7.4,<9",
+    "pytest-cov>=4.1,<7",
+    "ruff>=0.17,<0.18",
+    "mypy>=1.7,<2",
     "requests-mock>=1.11",
 ]
 jira = ["jira>=3.4", "requests>=2.31"]
@@ -34,8 +34,25 @@ where = ["src"]
 line-length = 100
 target-version = "py311"
 
+[tool.ruff.lint]
+# Seletor explícito: sem isso o conjunto de regras depende da versão do ruff
+# instalada (foi o que quebrou o CI ao pegar um ruff novo em 2026-12).
+#
+# Fica de fora "UP" (pyupgrade): ele propõe trocas que mudam semântica, como
+# `str, Enum` -> `StrEnum`, onde str(A.X) passa de "A.X" para "x". Isso é
+# refactor com revisão própria, não gate de CI.
+select = ["E4", "E7", "E9", "F", "I", "B"]
+ignore = [
+    # BLE001: os agentes precisam degradar por canal/arquivo em vez de morrer.
+    # A política é deliberada, não descuido; documentada por # noqa local onde
+    # o except é realmente inevitável.
+    "BLE001",
+]
+
 [tool.mypy]
 python_version = "3.11"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
+# Extras opcionais ( "ml"/"llm"/"jira") não estão na imagem base.
+ignore_missing_imports = true

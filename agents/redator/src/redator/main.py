@@ -4,6 +4,7 @@ Agente Redator - Implementação principal.
 Remove dados sensíveis usando regex patterns + opcionalmente truffleHog3.
 """
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -76,12 +77,19 @@ class RedatorAgent:
             logger.error(f"Erro ao ler {entrada_path}: {e}")
             raise
 
-        # Cria record do pipeline
+        # Cria record do pipeline.
+        # O record vai para o PVC compartilhado, então NÃO carrega o bruto:
+        # guardar o log original aqui anularia a redação (o segredo continuaria
+        # legível para todos os agentes). Só a referência ao arquivo.
         pipeline_id = gerar_pipeline_id(conteudo_bruto)
         bruto_input = BrutoInput(
-            conteudo=conteudo_bruto,
+            conteudo=None,
             fonte=str(entrada_path),
-            metadata={"pipeline_id": pipeline_id}
+            metadata={
+                "pipeline_id": pipeline_id,
+                "bruto_ref": str(entrada_path),
+                "bruto_bytes": len(conteudo_bruto.encode("utf-8")),
+            },
         )
 
         record = PipelineRecord(
@@ -94,7 +102,7 @@ class RedatorAgent:
         conteudo_limpo, redacoes_regex = redatar_texto(conteudo_bruto, self.padroes)
 
         # Aplica truffleHog3 se habilitado
-        redacoes_trufflehog = []
+        redacoes_trufflehog: list[str] = []
         if self.usar_trufflehog and self._trufflehog_scanner:
             try:
                 # truffleHog3 encontra secrets no conteúdo
@@ -111,9 +119,15 @@ class RedatorAgent:
         # Combina redacoes
         todas_redacoes = redacoes_regex + redacoes_trufflehog
 
-        # Grava arquivo limpo
+        # Grava arquivo limpo. O diretório pode não existir: em k8s o mountPath
+        # /data esconde o /data/out criado no Dockerfile.
         try:
-            saida_path.write_text(conteudo_limpo, encoding="utf-8")
+            saida_path.parent.mkdir(parents=True, exist_ok=True)
+            # Atômico: o triador faz glob no mesmo diretório e não pode ler
+            # um texto pela metade (o nome final só aparece no os.replace).
+            tmp_saida = saida_path.with_name(f".{saida_path.name}.tmp")
+            tmp_saida.write_text(conteudo_limpo, encoding="utf-8")
+            os.replace(tmp_saida, saida_path)
         except Exception as e:
             logger.error(f"Erro ao gravar {saida_path}: {e}")
             raise

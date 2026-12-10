@@ -18,7 +18,9 @@ RUN pip install --no-cache-dir -e ./shared
 
 # Copy agent code
 COPY agents/handoff ./agents/handoff/
-RUN pip install --no-cache-dir -e ./agents/handoff
+# Canais de entrega (slack/jira) vivem em extras: sem instalá-los a imagem
+# sobe, loga "package não instalado" e NUNCA entrega nada.
+RUN pip install --no-cache-dir -e './agents/handoff[slack,jira]'
 
 # Copy watcher
 COPY agents/handoff/watcher.py ./agents/handoff/

@@ -374,23 +374,28 @@ class EspecialistaAgent:
 
         logger.info(f"Iniciando análise especialista: {entrada_path}")
 
-        # Carrega classificação e conteúdo
+        # Carrega classificação e conteúdo.
+        # `record` começa None: antes ele só existia se o parse do
+        # PipelineRecord desse certo, e o bloco de atualização lá embaixo
+        # testava `endswith(".record.json")` — com um record inválido isso
+        # levantava UnboundLocalError em runtime.
+        record: PipelineRecord | None = None
         if entrada_path.suffix == ".json":
             # Tenta carregar como record primeiro
             try:
                 record = carregar_json(entrada_path, PipelineRecord)
-                if record.classificacao and record.classificacao.ambíguo:
-                    classificacao = record.classificacao
-                    conteudo = record.limpo.conteudo if record.limpo else record.bruto.conteudo
-                    pipeline_id = record.pipeline_id
-                else:
-                    # Carrega como ClassificacaoOutput direto
-                    classificacao = carregar_json(entrada_path, ClassificacaoOutput)
-                    conteudo = ""  # Não tem conteúdo original
-                    pipeline_id = classificacao.limpo_id
             except Exception:
+                record = None
+
+            if record is not None and record.classificacao:
+                classificacao = record.classificacao
+                # O bruto não é persistido (carregaria segredos); só o limpo.
+                conteudo = record.limpo.conteudo if record.limpo else (record.bruto.conteudo or "")
+                pipeline_id = record.pipeline_id
+            else:
+                # Carrega como ClassificacaoOutput direto
                 classificacao = carregar_json(entrada_path, ClassificacaoOutput)
-                conteudo = ""
+                conteudo = ""  # Não tem conteúdo original
                 pipeline_id = classificacao.limpo_id
         else:
             raise ValueError("Arquivo deve ser .json (classificação ou record)")
@@ -415,8 +420,8 @@ class EspecialistaAgent:
         saida_path = entrada_path.with_name(f"{entrada_path.stem}.analise.json")
         salvar_json(saida_path, analise)
 
-        # Atualiza record se existir
-        if entrada_path.name.endswith(".record.json"):
+        # Atualiza record se existir (e se ele realmente foi carregado)
+        if record is not None:
             record = atualizar_pipeline_record(
                 record,
                 StatusProcessamento.ANALYZED,

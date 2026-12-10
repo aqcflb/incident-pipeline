@@ -53,8 +53,19 @@ class AgenteRole(str, Enum):
 # ===================== Input/Output Models =====================
 
 class BrutoInput(BaseModel):
-    """Entrada bruta capturada (log, erro, stacktrace)."""
-    conteudo: str
+    """
+    Entrada bruta capturada (log, erro, stacktrace).
+
+    ATENÇÃO: este conteúdo é o log ORIGINAL, antes da redação. Ele nunca deve
+    ser persistido junto do record — o record é gravado no PVC compartilhado,
+    onde qualquer agente leria o segredo que o Redator acabou de remover.
+    Use `conteudo=None` e preencha `metadata["bruto_ref"]` com o caminho do
+    arquivo bruto (que fica restrito ao produtor).
+    """
+    conteudo: str | None = Field(
+        default=None,
+        description="Log original NÃO redatado. Não persistir: use bruto_ref.",
+    )
     fonte: str = Field(description="Origem: arquivo, stream, API, etc.")
     timestamp_captura: datetime = Field(default_factory=datetime.utcnow)
     metadata: dict = Field(default_factory=dict)
@@ -163,6 +174,11 @@ class EspecialistaConfig(AgentConfig):
 
 class HandoffConfig(AgentConfig):
     role: Literal[AgenteRole.HANDOFF] = AgenteRole.HANDOFF
-    canais: list[Literal["jira", "slack", "email", "teams"]] = Field(default_factory=list)
+    canais: list[Literal["jira", "slack", "email", "teams", "google_chat"]] = Field(
+        default_factory=list
+    )
     jira_project_key: str | None = None
     slack_webhook_url: str | None = None
+    # Webhook de entrada do Google Chat:
+    # https://chat.googleapis.com/v1/spaces/<space>/messages?key=...&token=...
+    google_chat_webhook_url: str | None = None

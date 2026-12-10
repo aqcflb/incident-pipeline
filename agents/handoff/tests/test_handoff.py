@@ -1,6 +1,7 @@
 """
 Testes para o Agente Handoff.
 """
+import json
 import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -331,6 +332,67 @@ class TestRunHandoff:
                     resultados = run_handoff(str(entrada), config=config)
 
                 assert resultados["slack"]["status"] == "success"
+
+
+class TestGoogleChat:
+    """Canal google_chat: webhook de entrada do Google Chat."""
+
+    @pytest.fixture
+    def agent(self):
+        return HandoffAgent(HandoffConfig(
+            role=AgenteRole.HANDOFF, input_path="/tmp/x.json", output_path="/tmp/y.json",
+            canais=["google_chat"], google_chat_webhook_url="https://chat.example/hook",
+        ))
+
+    def _payload(self, agent):
+        return agent._montar_payload(
+            ClassificacaoOutput(
+                dominio=Dominio.AIRFLOW, confianca=0.9,
+                severidade=Severidade.HIGH, limpo_id="p1",
+            ),
+            None, "ERROR DAG failed scheduler",
+        )
+
+    def test_sem_webhook_configurado_e_skipped(self, agent, monkeypatch):
+        monkeypatch.delenv("GOOGLE_CHAT_WEBHOOK_URL", raising=False)
+        agent.config.google_chat_webhook_url = None
+        assert agent._enviar_google_chat(self._payload(agent))["status"] == "skipped"
+
+    def test_env_var_tem_precedencia(self, agent, monkeypatch):
+        monkeypatch.setenv("GOOGLE_CHAT_WEBHOOK_URL", "https://env.example/hook")
+        with patch("requests.post") as post:
+            post.return_value = Mock(status_code=200)
+            assert agent._enviar_google_chat(self._payload(agent))["status"] == "success"
+            assert post.call_args.args[0] == "https://env.example/hook"
+
+    def test_payload_usa_cardsv2_e_nao_duplica_emoji(self, agent):
+        with patch("requests.post") as post:
+            post.return_value = Mock(status_code=200)
+            agent._enviar_google_chat(self._payload(agent))
+
+        corpo = post.call_args.kwargs["json"]
+        assert "cardsV2" in corpo
+        titulo = corpo["cardsV2"][0]["card"]["header"]["title"]
+        # o payload.titulo já traz o emoji; não pode aparecer duas vezes
+        assert titulo.count("🟠") == 1
+        assert "AIRFLOW" in titulo
+        # conteúdo do incidente precisa chegar
+        widgets = json.dumps(corpo["cardsV2"][0]["card"]["sections"][0]["widgets"])
+        assert "DAG failed" in widgets
+
+    def test_http_nao_200_vira_error(self, agent):
+        with patch("requests.post") as post:
+            post.return_value = Mock(status_code=403, text="webhook revogado")
+            resultado = agent._enviar_google_chat(self._payload(agent))
+
+        assert resultado["status"] == "error"
+        assert "403" in resultado["error"]
+
+    def test_excecao_de_rede_vira_error(self, agent):
+        with patch("requests.post", side_effect=OSError("sem rota")):
+            resultado = agent._enviar_google_chat(self._payload(agent))
+        assert resultado["status"] == "error"
+        assert "sem rota" in resultado["error"]
 
 
 if __name__ == "__main__":

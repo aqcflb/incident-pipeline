@@ -70,12 +70,6 @@ class TestEstadoProcessados:
         assert estado.ja_processado("k4")
         assert not estado.ja_processado("k0")
 
-    def test_limpar(self, tmp_path):
-        estado = EstadoProcessados(tmp_path / "s.json")
-        estado.marcar("k1")
-        estado.limpar("k1")
-        assert not estado.ja_processado("k1")
-
     def test_cria_diretorio_pai(self, tmp_path):
         estado = EstadoProcessados(tmp_path / "sub" / "dir" / "s.json")
         estado.marcar("k1")

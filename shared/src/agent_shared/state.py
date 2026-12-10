@@ -82,34 +82,52 @@ class EstadoProcessados:
         return chave in self._chaves
 
     def marcar(self, chave: str) -> None:
-        """Marca como processado e persiste (escrita atômica via rename)."""
+        """Marca como processado e persiste."""
         self._chaves[chave] = datetime.now(UTC).isoformat()
-        self._podar()
-        self._salvar()
-
-    def limpar(self, chave: str) -> None:
-        if self._chaves.pop(chave, None) is not None:
-            self._salvar()
+        self._salvar(protegidas={chave})
 
     def __len__(self) -> int:
         return len(self._chaves)
 
-    def _podar(self) -> None:
+    def _podar(self, protegidas: set[str] | None = None) -> None:
         excedente = len(self._chaves) - self.max_entradas
         if excedente <= 0:
             return
-        # dict preserva ordem de inserção: remove os mais antigos.
-        for chave in list(self._chaves)[:excedente]:
+        # Remove pelo valor de timestamp (mais antigos), não pela ordem de
+        # inserção: com merges de várias réplicas a ordem do dict não reflete
+        # há quanto tempo a chave foi vista.
+        # `protegidas`: a chave recém-marcada nunca é podada, senão o agente a
+        # reprocessaria na varredura seguinte (reenvio/duplicata).
+        protegidas = protegidas or set()
+        candidatas = [(k, v) for k, v in self._chaves.items() if k not in protegidas]
+        mais_antigas = sorted(candidatas, key=lambda kv: kv[1])[:excedente]
+        for chave, _ in mais_antigas:
             del self._chaves[chave]
 
-    def _salvar(self) -> None:
+    def _salvar(self, protegidas: set[str] | None = None) -> None:
+        """
+        Persiste com merge e escrita atômica.
+
+        Duas fontes de corrupção que este método evita:
+        1. Processo com cópia velha sobrescrevendo o arquivo inteiro ao marcar
+           uma chave (lost update entre réplicas ou entre watchers). Aqui o
+           estado em disco é relido e unido ao local antes de gravar.
+        2. Leitor vendo arquivo pela metade: grava em tmp e publica com
+           os.replace (atômico no mesmo filesystem).
+        """
         self.caminho.parent.mkdir(parents=True, exist_ok=True)
+
+        # Merge com o disco: nunca descartar chaves de outro processo.
+        for chave, quando in self._ler_disco().items():
+            self._chaves.setdefault(chave, quando)
+
+        self._podar(protegidas)
+
         payload = json.dumps(
             {"versao": 1, "chaves": self._chaves},
             ensure_ascii=False,
             indent=2,
         )
-        # tmp no mesmo diretório garante que os.replace seja atômico.
         fd, tmp = tempfile.mkstemp(dir=str(self.caminho.parent), suffix=".tmp")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -118,3 +136,14 @@ class EstadoProcessados:
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+
+    def _ler_disco(self) -> dict[str, str]:
+        """Chaves atualmente no arquivo; vazio se ausente ou ilegível."""
+        if not self.caminho.exists():
+            return {}
+        try:
+            dados = json.loads(self.caminho.read_text(encoding="utf-8"))
+            chaves = dados.get("chaves", {})
+            return {str(k): str(v) for k, v in chaves.items()} if isinstance(chaves, dict) else {}
+        except (json.JSONDecodeError, OSError, AttributeError):
+            return {}

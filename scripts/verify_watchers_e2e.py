@@ -24,7 +24,50 @@ ESTADO = TRABALHO / ".state"
 AGENTES = ["redator", "triador", "especialista", "handoff"]
 
 
-def ambiente(agente: str, porta: int) -> dict:
+class WebhookLocal:
+    """Webhook (Google Chat) falso, em thread, que só responde 200 se receber payload."""
+
+    def __init__(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        recebidas: list[dict] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                tam = int(self.headers.get("Content-Length", 0))
+                corpo = json.loads(self.rfile.read(tam) or b"{}")
+                recebidas.append(corpo)
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *a):
+                return
+
+        self.porta = _porta_livre()
+        self.servidor = ThreadingHTTPServer(("127.0.0.1", self.porta), Handler)
+        self.recebidas = recebidas
+        threading.Thread(target=self.servidor.serve_forever, daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.porta}/services/teste"
+
+    def parar(self) -> None:
+        self.servidor.shutdown()
+        self.servidor.server_close()
+
+
+def _porta_livre() -> int:
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def ambiente(agente: str, porta: int, webhook: str) -> dict:
     env = dict(os.environ)
     env.update(
         {
@@ -38,7 +81,8 @@ def ambiente(agente: str, porta: int) -> dict:
             "OUTPUT_PATH": str(SAIDA),
             "STATE_PATH": str(ESTADO),
             "HEALTH_PORT": str(porta),
-            "CANAIS": "slack",
+            "CANAIS": "google_chat",
+            "GOOGLE_CHAT_WEBHOOK_URL": webhook,
             "USAR_LLM": "false",
             "PYTHONUNBUFFERED": "1",
         }
@@ -61,13 +105,14 @@ def main() -> int:
     for d in (ENTRADA, SAIDA, ESTADO):
         d.mkdir(parents=True)
 
+    webhook = WebhookLocal()
     procs = []
     for i, agente in enumerate(AGENTES):
         with open(TRABALHO / f"{agente}.log", "w", encoding="utf-8") as log:
             procs.append(
                 subprocess.Popen(
                     [sys.executable, str(RAIZ / "agents" / agente / "watcher.py")],
-                    env=ambiente(agente, 8090 + i),
+                    env=ambiente(agente, 8090 + i, webhook.url),
                     stdout=log,
                     stderr=subprocess.STDOUT,
                 )
@@ -99,6 +144,12 @@ def main() -> int:
         assert payload.get("causa_raiz"), "handoff saiu SEM causa raiz (ordem quebrada)"
         assert payload.get("solucao_sugerida"), "handoff saiu sem solução"
 
+        # O teste antigo só verificava artefato em disco e passava verde mesmo
+        # com ZERO entregas. Aqui exigimos que o webhook tenha recebido.
+        esperar(lambda: len(webhook.recebidas) >= 1, "mensagem entregue ao webhook")
+        enviado = json.dumps(webhook.recebidas[0])
+        assert "airflow" in enviado.lower(), "payload entregue não descreve o incidente"
+
         # Idempotência: nada deve ser reprocessado nas próximas varreduras.
         antes = {p.name: p.stat().st_mtime_ns for p in SAIDA.glob("*.json")}
         time.sleep(6)
@@ -113,6 +164,7 @@ def main() -> int:
         print("dominio:", payload["dominio"], "| severidade:", payload["severidade"])
         return 0
     finally:
+        webhook.parar()
         for p in procs:
             p.terminate()
         for p in procs:

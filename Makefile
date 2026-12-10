@@ -71,8 +71,14 @@ test-fast:
 lint:
 	ruff check shared/src agents/*/src agents/*/tests
 
+# Roda mypy por pacote: a partir da raiz o mypy não enxerga o
+# [tool.mypy] de cada pyproject.toml, e aí a config não se aplica.
 typecheck:
-	mypy shared/src agents/redator/src agents/triador/src agents/especialista/src agents/handoff/src
+	cd shared && mypy src
+	cd agents/redator && mypy src
+	cd agents/triador && mypy src
+	cd agents/especialista && mypy src
+	cd agents/handoff && mypy src
 
 format:
 	ruff check --fix shared/src agents/*/src agents/*/tests
@@ -152,7 +158,7 @@ run-pipeline:
 		ANALISE=""; \
 	fi; \
 	echo "5. Handoff..."; \
-	$(PYTHON) -m handoff /tmp/limpo.classificacao.json $$ANALISE --canais slack
+	$(PYTHON) -m handoff /tmp/limpo.classificacao.json $$ANALISE --canais $(or $(CANAIS),slack)
 	@echo "=== Pipeline Concluído ==="
 
 # ===================== Utilities =====================
@@ -170,8 +176,11 @@ adr:
 	@ls -la docs/adr/
 
 # ===================== CI Simulation =====================
-ci: lint typecheck test
-	@echo "CI passed locally!"
+# Mesma sequência de comandos do .github/workflows/ci-cd.yaml, por pacote.
+# A divergência entre `make` e o workflow foi o que deixou passar um CI
+# quebrado em 2026-12: aqui os dois rodam exatamente os mesmos comandos.
+ci: lint typecheck test e2e
+	@echo "✓ CI passed locally (lint + typecheck + tests + e2e)"
 
 # ===================== Version =====================
 version:

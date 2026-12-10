@@ -253,6 +253,7 @@ incident-pipeline/
 | `CANAIS` | | | | ✅ |
 | `JIRA_PROJECT_KEY` | | | | ✅ |
 | `SLACK_WEBHOOK_URL` (secret) | | | | ✅ |
+| `GOOGLE_CHAT_WEBHOOK_URL` (secret) | | | | ✅ |
 
 `STATE_PATH` (default `/data/.state`) guarda o JSON de idempotência de cada watcher —
 precisa estar no PVC, não no filesystem do container, senão o restart reprocessa tudo.
@@ -278,6 +279,35 @@ curl -s localhost:8080/health | jq
 É o mesmo endpoint usado pelo `HEALTHCHECK` da imagem e pelas `livenessProbe`/
 `readinessProbe` dos quatro Deployments (`k8s/base/*-deployment.yaml`). Sem ele um pod
 ficaria `unhealthy` eternamente, porque os agentes não expõem outra API.
+
+### Canal Google Chat (webhook de entrada)
+
+`google_chat` usa o [webhook de entrada do Google Chat](https://developers.google.com/workspace/chat/quickstart/webhooks):
+um `POST` em `https://chat.googleapis.com/v1/spaces/<space>/messages?key=...&token=...`
+com `{"cardsV2": [...]}`, respondendo 200. Não precisa de SDK nem de service
+account — usa `requests`, que já é dependência do handoff (diferente do Slack,
+que exigia o extra `slack`) — e é o canal mais simples de testar numa empresa
+sem Slack.
+
+```bash
+# 1. Na sala do Google Chat: Apps e integrações -> Webhooks -> Criar
+# 2. Use a URL gerada:
+export GOOGLE_CHAT_WEBHOOK_URL='https://chat.googleapis.com/v1/spaces/AAA/messages?key=K&token=T'
+
+# 3. Teste ponta a ponta
+make run-pipeline CANAIS=google_chat
+#   ou, direto:
+python3 -m handoff /tmp/limpo.classificacao.json --canais google_chat
+```
+
+No k8s o valor vem do secret `agent-secrets`, chave `google-chat-webhook-url`
+(vazia no kustomize base — preencha via SealedSecret ou `kubectl create secret`).
+Enquanto o webhook não estiver configurado o canal retorna `skipped`, e como
+nenhum canal entregou o handoff levanta `HandoffNaoEntregue` — o incidente
+**não** é marcado como processado e é retentado (ver B-01 no backlog).
+
+O webhook do Chat limita a mensagem a 32.000 bytes; a descrição é cortada em
+6.000 caracteres e o payload completo continua em `*.handoff.json`.
 
 ### Secrets (k8s)
 
