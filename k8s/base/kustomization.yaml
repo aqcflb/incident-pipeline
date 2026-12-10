@@ -19,6 +19,12 @@ configMapGenerator:
       - loki-url=http://loki.monitoring:3100
       - jira-project-key=INC
 
+# Esta é a lista COMPLETA de chaves esperadas, todas vazias.
+# Em produção o secret é criado FORA do kustomize (SealedSecret/Vault) e o
+# secretGenerator aqui apagaria os valores reais a cada `apply` — foi o que
+# aconteceu ao testar o webhook do Google Chat. Use:
+#   kustomize build k8s/overlays/dev | kubectl apply -f -
+# só depois de criar o secret real, OU remova este bloco no overlay de prod.
 secretGenerator:
   - name: agent-secrets
     literals:

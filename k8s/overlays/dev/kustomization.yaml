@@ -1,130 +1,91 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-
 namespace: agent-system
-
 resources:
-  - ../../base
-
+- ../../base
 patches:
-  - patch: |-
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: agent-redator
-      spec:
-        replicas: 1
-        template:
-          spec:
-            containers:
-              - name: redator
-                resources:
-                  requests:
-                    cpu: "50m"
-                    memory: "64Mi"
-                  limits:
-                    cpu: "200m"
-                    memory: "256Mi"
-    target:
-      kind: Deployment
-      name: agent-redator
-  - patch: |-
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: agent-triador
-      spec:
-        replicas: 1
-        template:
-          spec:
-            containers:
-              - name: triador
-                resources:
-                  requests:
-                    cpu: "50m"
-                    memory: "128Mi"
-                  limits:
-                    cpu: "200m"
-                    memory: "512Mi"
-    target:
-      kind: Deployment
-      name: agent-triador
-  - patch: |-
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: agent-especialista
-      spec:
-        # Precisa estar de pé: o handoff aguarda a *.analise.json quando a
-        # classificação é ambígua. Com 0 réplicas, todo incidente ambíguo
-        # ficava parado para sempre (ver B-05). usar_llm=false no env mantém
-        # o custo zero em dev.
-        replicas: 1
-        template:
-          spec:
-            containers:
-              - name: especialista
-                resources:
-                  requests:
-                    cpu: "100m"
-                    memory: "256Mi"
-                  limits:
-                    cpu: "500m"
-                    memory: "1Gi"
-    target:
-      kind: Deployment
-      name: agent-especialista
-  - patch: |-
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: agent-handoff
-      spec:
-        replicas: 1
-        template:
-          spec:
-            containers:
-              - name: handoff
-                resources:
-                  requests:
-                    cpu: "50m"
-                    memory: "128Mi"
-                  limits:
-                    cpu: "200m"
-                    memory: "512Mi"
-    target:
-      kind: Deployment
-      name: agent-handoff
-
+- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-redator\n\
+    spec:\n  replicas: 1\n  template:\n    spec:\n      containers:\n        - name:\
+    \ redator\n          resources:\n            requests:\n              cpu: \"\
+    50m\"\n              memory: \"64Mi\"\n            limits:\n              cpu:\
+    \ \"200m\"\n              memory: \"256Mi\""
+  target:
+    kind: Deployment
+    name: agent-redator
+- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-triador\n\
+    spec:\n  replicas: 1\n  template:\n    spec:\n      containers:\n        - name:\
+    \ triador\n          resources:\n            requests:\n              cpu: \"\
+    50m\"\n              memory: \"128Mi\"\n            limits:\n              cpu:\
+    \ \"200m\"\n              memory: \"512Mi\""
+  target:
+    kind: Deployment
+    name: agent-triador
+- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-especialista\n\
+    spec:\n  # Precisa estar de pé: o handoff aguarda a *.analise.json quando a\n\
+    \  # classificação é ambígua. Com 0 réplicas, todo incidente ambíguo\n  # ficava\
+    \ parado para sempre (ver B-05). usar_llm=false no env mantém\n  # o custo zero\
+    \ em dev.\n  replicas: 1\n  template:\n    spec:\n      containers:\n        -\
+    \ name: especialista\n          resources:\n            requests:\n          \
+    \    cpu: \"100m\"\n              memory: \"256Mi\"\n            limits:\n   \
+    \           cpu: \"500m\"\n              memory: \"1Gi\""
+  target:
+    kind: Deployment
+    name: agent-especialista
+- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-handoff\n\
+    spec:\n  replicas: 1\n  template:\n    spec:\n      containers:\n        - name:\
+    \ handoff\n          resources:\n            requests:\n              cpu: \"\
+    50m\"\n              memory: \"128Mi\"\n            limits:\n              cpu:\
+    \ \"200m\"\n              memory: \"512Mi\""
+  target:
+    kind: Deployment
+    name: agent-handoff
+- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-redator\n\
+    spec:\n  template:\n    spec:\n      containers:\n        - name: redator\n  \
+    \        imagePullPolicy: Always\n"
+  target:
+    kind: Deployment
+    name: agent-redator
+- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-triador\n\
+    spec:\n  template:\n    spec:\n      containers:\n        - name: triador\n  \
+    \        imagePullPolicy: Always\n"
+  target:
+    kind: Deployment
+    name: agent-triador
+- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-especialista\n\
+    spec:\n  template:\n    spec:\n      containers:\n        - name: especialista\n\
+    \          imagePullPolicy: Always\n"
+  target:
+    kind: Deployment
+    name: agent-especialista
+- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-handoff\n\
+    spec:\n  template:\n    spec:\n      containers:\n        - name: handoff\n  \
+    \        imagePullPolicy: Always\n"
+  target:
+    kind: Deployment
+    name: agent-handoff
 configMapGenerator:
-  - name: agent-config
-    behavior: replace
-    literals:
-      - environment=development
-      - log-level=DEBUG
-      - s3-bucket=agent-incidents-dev
-      - loki-url=http://loki.monitoring:3100
-      - jira-project-key=INC
-
-# No microk8s não há `k3d image import`: o cluster puxa de um registry.
-# Default = registry interno do microk8s (addon `registry`, localhost:32000).
-# Para usar o GHCR, sobrescreva o prefixo:
-#   make deploy-dev IMAGE_PREFIX=ghcr.io/iamcflb/incident-pipeline
+- name: agent-config
+  behavior: replace
+  literals:
+  - environment=development
+  - log-level=DEBUG
+  - s3-bucket=agent-incidents-dev
+  - loki-url=http://loki.monitoring:3100
+  - jira-project-key=INC
 images:
-  - name: agent-redator
-    newName: localhost:5000/agent-redator
-    newTag: dev
-  - name: agent-triador
-    newName: localhost:5000/agent-triador
-    newTag: dev
-  - name: agent-especialista
-    newName: localhost:5000/agent-especialista
-    newTag: dev
-  - name: agent-handoff
-    newName: localhost:5000/agent-handoff
-    newTag: dev
-
+- name: agent-redator
+  newName: localhost:5000/agent-redator
+  newTag: dev
+- name: agent-triador
+  newName: localhost:5000/agent-triador
+  newTag: dev
+- name: agent-especialista
+  newName: localhost:5000/agent-especialista
+  newTag: dev
+- name: agent-handoff
+  newName: localhost:5000/agent-handoff
+  newTag: dev
 labels:
-  - pairs:
-      environment: development
-    includeSelectors: false
+- pairs:
+    environment: development
+  includeSelectors: false

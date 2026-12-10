@@ -79,6 +79,19 @@ class EstadoProcessados:
             self._chaves = {}
 
     def ja_processado(self, chave: str) -> bool:
+        """
+        Consulta com atualização do disco.
+
+        Outra réplica pode ter marcado a chave depois do nosso __init__. Sem
+        reler, uma réplica que subiu antes processaria de novo o que a outra já
+        entregou (duplicata sequencial). A releitura é barata (JSON pequeno) e
+        acontece só quando a chave ainda não está na memória.
+        """
+        if chave in self._chaves:
+            return True
+        # Merge com o disco antes de concluir "não processado".
+        for k, quando in self._ler_disco().items():
+            self._chaves.setdefault(k, quando)
         return chave in self._chaves
 
     def marcar(self, chave: str) -> None:

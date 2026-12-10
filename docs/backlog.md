@@ -21,10 +21,10 @@ regressão em `shared/tests/test_regressoes.py`:
 | Redator sem dir de saída | `mountPath: /data` esconde o `/data/out` da imagem → `FileNotFoundError` | `mkdir(parents=True)` antes de gravar |
 | e2e falso-verde | validava existência de arquivo, passava com 0 entregas | sobe webhook local e exige mensagem recebida |
 
-Ainda aberto da auditoria (P0/P1 abaixo): **B-01** (duplicação entre réplicas),
-**B-03** (record/id não fecham), **B-02** (parcialmente: falta o "settle" para
-arquivo ainda em escrita), **B-04** (UnboundLocalError no especialista),
-**B-05** (especialista em 0 réplicas), e os itens #6/#7/#9 do relatório.
+Ainda aberto da auditoria: **B-03** (record/id não fecham), **B-02**
+(parcialmente: falta o "settle" para arquivo ainda em escrita), e os itens
+#6/#7/#9 do relatório. **B-01** e **B-05** estão resolvidos abaixo — B-01
+foi medido no cluster (3 entregas → 1 após o lease).
 
 ---
 
@@ -35,25 +35,33 @@ Cada item traz a evidência que o sustenta. Nada aqui é hipótese: os itens com
 
 ## P0 — corretude (o pipeline mente sobre seu próprio estado)
 
-### B-01 · Handoff duplica tickets com múltiplas réplicas
-**Evidência:** estado de idempotência é um arquivo por pod
-(`/data/.state/processed-handoff.json`). O overlay prod roda `replicas: 3`
-para o handoff, 3 para redator/triador e 2 para o especialista
-(`k8s/overlays/prod/kustomization.yaml:16,37,58,79`). Três pods varrem o mesmo
-PVC, cada um com seu próprio arquivo de estado: os três podem pegar a mesma
-classificação e abrir três issues no Jira.
+### B-01 · Handoff duplica tickets com múltiplas réplicas — **RESOLVIDO**
+**Evidência do bug (medida no cluster, antes do fix):** 3 réplicas do handoff
+no mesmo PVC receberam o mesmo incidente e fizeram **3 entregas** ao webhook,
+de 3 IPs distintos (pod-1, pod-2, pod-3). Três tickets no Jira.
 
-**Por que P0:** é o único item que causa dano externo visível (ticket
-duplicado, mensagem duplicada no Slack). É também o motivo de a tag não ter
-sido publicada.
+**Correção:** lease por arquivo em `shared/src/agent_shared/leases.py`.
+`os.mkdir` é atômico no filesystem, então entre N réplicas exatamente uma cria o
+diretório de lease e as demais recebem `FileExistsError` → não processam. O
+lease tem TTL (600s) porque um pod pode morrer no meio do processamento; um
+lease expirado é tomado via `os.rename` (também atômico, um só vence).
 
-**Opções, da mais barata à mais estrutural:**
-1. Prod com `replicas: 1` por agente até existir coordenação (5 min de mudança).
-2. Estado compartilhado: mover a chave de dedup para um único arquivo com
-   `flock`/`O_EXCL` por chave (funciona em PVC RWO, não em RWM por vários nodes).
-3. Fila real (Kafka) com consumer group — só quando o item 2 não bastar.
+**Medido no cluster, depois:** mesmas 3 réplicas, mesmo incidente → **1
+entrega**. Logs mostram uma réplica com `concluido:` e as outras com
+`lease ocupado por outra replica`.
 
-**Aceite:** dois pods do handoff, mesma classificação, exatamente um
+**Duas metades que precisam coexistir** (descoberto escrevendo o teste):
+- o **lease** impede processamento *simultâneo*;
+- o **estado compartilhado** (`/data/.state/processed-<agente>.json`, um por
+  agente, no PVC) impede processamento *sequencial* — B pega o lease depois de
+  A liberar, mas vê a chave marcada e não reprocessa.
+Se alguém der um arquivo de estado por pod, a duplicata sequencial volta.
+Está coberto por `test_estado_por_pod_duplica_mesmo_com_lease`.
+
+**Também corrigido no caminho:** `ja_processado` relê o disco. Antes, uma
+réplica que subiu antes não via a chave que a outra gravou, e reprocessava.
+
+**Aceite cumprido:** dois pods do handoff, mesma classificação, exatamente um
 `*.handoff.json` e uma chamada ao canal.
 
 ### B-02 · `salvar_json` não é atômico → leitor pode ler JSON truncado

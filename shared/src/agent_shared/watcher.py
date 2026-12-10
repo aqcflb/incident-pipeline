@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from .health import iniciar_health_server
+from .leases import TTL_LEASE_DEFAULT, RegistroLeases
 from .state import EstadoProcessados, chave_arquivo
 
 MAX_BACKOFF_SEGUNDOS = 60
@@ -47,6 +48,7 @@ class Varredura:
         deve_processar: Callable[[Path], bool] | None = None,
         extra_chave: Callable[[Path], str] | None = None,
         logger: logging.Logger | None = None,
+        leases: RegistroLeases | None = None,
     ):
         self.agent_name = agent_name
         self.diretorio = Path(diretorio)
@@ -56,6 +58,8 @@ class Varredura:
         self.deve_processar = deve_processar
         self.extra_chave = extra_chave
         self.log = logger or logging.getLogger(f"{agent_name}-watcher")
+        # None = sem coordenação entre réplicas (uma réplica só). Ver B-01.
+        self.leases = leases
 
         self.processados_sessao = 0
         self.falhas_sessao = 0
@@ -125,7 +129,18 @@ class Varredura:
 
             try:
                 self.log.info("processando %s", caminho)
-                self.processar(caminho)
+                # Reivindicação atômica antes de qualquer efeito externo.
+                # Com 2+ réplicas no mesmo PVC, sem isto as duas chamariam o
+                # canal de saída e o incidente viraria dois tickets (B-01).
+                lease = self.leases.reivindicar(chave) if self.leases else None
+                if self.leases is not None and lease is None:
+                    self.log.debug("lease ocupado por outra replica: %s", caminho)
+                    continue
+                try:
+                    self.processar(caminho)
+                finally:
+                    if lease is not None:
+                        lease.liberar()
             except Exception as e:  # noqa: BLE001 - agente pode falhar em qualquer coisa
                 self._registrar_falha(caminho, e, "processamento")
                 continue
@@ -151,6 +166,7 @@ def rodar_watcher(
     porta_health: int = 8080,
     intervalo: float = 2.0,
     logger: logging.Logger | None = None,
+    ttl_lease: int = TTL_LEASE_DEFAULT,
 ) -> None:
     """
     Executa o laço de polling até ser interrompido (SIGINT/SIGTERM).
@@ -168,10 +184,18 @@ def rodar_watcher(
         porta_health: porta do endpoint /health.
         intervalo: segundos entre varreduras.
         logger: logger do agente (default: logger raiz do módulo).
+        ttl_lease: validade do lease por arquivo. Um pod morto durante o
+            processamento deixa o arquivo reivindicável de novo após este tempo.
     """
     log = logger or logging.getLogger(f"{agent_name}-watcher")
     diretorio = Path(diretorio)
     diretorio.mkdir(parents=True, exist_ok=True)
+
+    # Leases ficam ao lado do estado, no mesmo volume (o PVC é o ponto de
+    # coordenação entre réplicas). Sem isso, 2+ réplicas do mesmo agente
+    # processariam o mesmo arquivo e duplicariam o efeito externo (B-01).
+    estado_path = Path(estado_path)
+    leases = RegistroLeases(estado_path.parent / "leases" / agent_name, ttl=ttl_lease)
 
     varredura = Varredura(
         agent_name=agent_name,
@@ -182,6 +206,7 @@ def rodar_watcher(
         deve_processar=deve_processar,
         extra_chave=extra_chave,
         logger=log,
+        leases=leases,
     )
 
     try:
@@ -191,9 +216,19 @@ def rodar_watcher(
 
     log.info("watcher iniciado: %s casando %r em %s", agent_name, padrao, diretorio)
 
+    varreduras = 0
     while True:
         try:
             varredura.executar()
+            varreduras += 1
+            # A cada ~30 varreduras (~1 min), varre leases de pods mortos.
+            if varreduras % 30 == 0:
+                try:
+                    removidos = leases.limpar_expirados()
+                    if removidos:
+                        log.info("leases expirados removidos: %d", removidos)
+                except OSError as e:
+                    log.warning("falha ao limpar leases: %s", e)
         except Exception as e:  # noqa: BLE001 - o watcher não pode morrer
             # Nada no laço deve matar o watcher; o pior caso é uma varredura perdida.
             log.error("erro na varredura: %s", e)
