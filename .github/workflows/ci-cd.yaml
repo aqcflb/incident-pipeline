@@ -288,12 +288,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Sem KUBECONFIG_DEV o job falhava com "Input required and not supplied",
+      # o que parece bug de código mas é infra não configurada. Deploy é pulado
+      # com aviso explícito até o secret existir.
+      - name: Check kubeconfig secret
+        id: kube
+        run: |
+          if [ -n "${{ secrets.KUBECONFIG_DEV }}" ]; then
+            echo "disponivel=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "disponivel=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::KUBECONFIG_DEV não configurado — deploy dev pulado (imagens já foram publicadas)"
+          fi
+
       - name: Set up kubectl
+        if: steps.kube.outputs.disponivel == 'true'
         uses: azure/k8s-set-context@v1
         with:
           kubeconfig: ${{ secrets.KUBECONFIG_DEV }}
 
       - name: Deploy with Kustomize
+        if: steps.kube.outputs.disponivel == 'true'
         run: |
           cd k8s/overlays/dev
           kustomize edit set image agent-redator=${{ env.REGISTRY }}/${{ github.repository }}/agent-redator:latest
@@ -303,6 +318,7 @@ jobs:
           kustomize build | kubectl apply -f -
 
       - name: Wait for rollout
+        if: steps.kube.outputs.disponivel == 'true'
         run: |
           kubectl rollout status deployment/agent-redator -n agent-system --timeout=300s
           kubectl rollout status deployment/agent-triador -n agent-system --timeout=300s
@@ -319,12 +335,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check kubeconfig secret
+        id: kube
+        run: |
+          if [ -n "${{ secrets.KUBECONFIG_PROD }}" ]; then
+            echo "disponivel=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "disponivel=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::KUBECONFIG_PROD não configurado — deploy prod pulado"
+          fi
+
       - name: Set up kubectl
+        if: steps.kube.outputs.disponivel == 'true'
         uses: azure/k8s-set-context@v1
         with:
           kubeconfig: ${{ secrets.KUBECONFIG_PROD }}
 
       - name: Deploy with Kustomize
+        if: steps.kube.outputs.disponivel == 'true'
         run: |
           cd k8s/overlays/prod
           kustomize edit set image agent-redator=${{ env.REGISTRY }}/${{ github.repository }}/agent-redator:${{ github.ref_name }}
@@ -334,6 +362,7 @@ jobs:
           kustomize build | kubectl apply -f -
 
       - name: Wait for rollout
+        if: steps.kube.outputs.disponivel == 'true'
         run: |
           kubectl rollout status deployment/agent-redator -n agent-system --timeout=300s
           kubectl rollout status deployment/agent-triador -n agent-system --timeout=300s
