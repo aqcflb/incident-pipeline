@@ -266,7 +266,12 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v5
         with:
-          context: ./agents/${{ matrix.agent }}
+          # Contexto na RAIZ: os Dockerfiles fazem `COPY shared ./shared/`
+          # (a lib comum fica fora de agents/<x>). Com context ./agents/<x>
+          # o build falhava em "COPY shared: not found" — nenhuma imagem
+          # buildava no CI.
+          context: .
+          file: ./agents/${{ matrix.agent }}/Dockerfile
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
