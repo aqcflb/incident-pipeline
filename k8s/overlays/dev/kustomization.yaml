@@ -55,7 +55,11 @@ patches:
       metadata:
         name: agent-especialista
       spec:
-        replicas: 0
+        # Precisa estar de pé: o handoff aguarda a *.analise.json quando a
+        # classificação é ambígua. Com 0 réplicas, todo incidente ambíguo
+        # ficava parado para sempre (ver B-05). usar_llm=false no env mantém
+        # o custo zero em dev.
+        replicas: 1
         template:
           spec:
             containers:
@@ -108,16 +112,16 @@ configMapGenerator:
 #   make deploy-dev IMAGE_PREFIX=ghcr.io/iamcflb/incident-pipeline
 images:
   - name: agent-redator
-    newName: localhost:32000/agent-redator
+    newName: localhost:5000/agent-redator
     newTag: dev
   - name: agent-triador
-    newName: localhost:32000/agent-triador
+    newName: localhost:5000/agent-triador
     newTag: dev
   - name: agent-especialista
-    newName: localhost:32000/agent-especialista
+    newName: localhost:5000/agent-especialista
     newTag: dev
   - name: agent-handoff
-    newName: localhost:32000/agent-handoff
+    newName: localhost:5000/agent-handoff
     newTag: dev
 
 labels:
