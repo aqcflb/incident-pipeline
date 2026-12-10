@@ -102,15 +102,25 @@ configMapGenerator:
       - loki-url=http://loki.monitoring:3100
       - jira-project-key=INC
 
+# No microk8s não há `k3d image import`: o cluster puxa de um registry.
+# Default = registry interno do microk8s (addon `registry`, localhost:32000).
+# Para usar o GHCR, sobrescreva o prefixo:
+#   make deploy-dev IMAGE_PREFIX=ghcr.io/iamcflb/incident-pipeline
 images:
   - name: agent-redator
+    newName: localhost:32000/agent-redator
     newTag: dev
   - name: agent-triador
+    newName: localhost:32000/agent-triador
     newTag: dev
   - name: agent-especialista
+    newName: localhost:32000/agent-especialista
     newTag: dev
   - name: agent-handoff
+    newName: localhost:32000/agent-handoff
     newTag: dev
 
-commonLabels:
-  environment: development
+labels:
+  - pairs:
+      environment: development
+    includeSelectors: false

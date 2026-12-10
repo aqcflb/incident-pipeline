@@ -97,7 +97,7 @@ Nenhum desses três é bloqueio para o uso atual (um agente por etapa, cluster �
 
 - Python 3.11+
 - Docker + Docker Compose
-- kubectl + k3d/kind (para k8s local)
+- kubectl + microk8s (k8s local; `microk8s status` para checar)
 - kustomize
 
 ### Desenvolvimento Local
@@ -120,28 +120,54 @@ make run-pipeline
 docker compose --profile agents up -d
 ```
 
-### Deploy no Kubernetes (k3d)
+### Deploy no Kubernetes (microk8s)
+
+O cluster é **microk8s**, não mais k3d. O `kubectl` do sistema pode apontar
+para um contexto antigo — use `microk8s kubectl`, ou alinhe o contexto:
 
 ```bash
-# 1. Crie cluster local
-k3d cluster create incident-pipeline --agents 2
+microk8s config > ~/.kube/config     # assume o microk8s como contexto atual
+microk8s kubectl get nodes           # nó único, StorageClass local-path
+```
 
-# 2. Importe imagens
-make docker-build
-k3d image import agent-redator:dev agent-triador:dev agent-especialista:dev agent-handoff:dev -c incident-pipeline
+**Imagens.** O CI publica em `ghcr.io/iamcflb/incident-pipeline/agent-*` com tag
+`main`. O pacote é **privado**: o cluster não puxa sem credencial. Duas saídas:
 
-# 3. Deploy dev
+```bash
+# A) imagePullSecret no namespace (uma vez)
+kubectl create namespace agent-system --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n agent-system create secret docker-registry ghcr-creds \
+  --docker-server=ghcr.io \
+  --docker-username=<seu-usuario> \
+  --docker-password=<PAT com read:packages>
+kubectl -n agent-system patch serviceaccount default \
+  -p '{"imagePullSecrets":[{"name":"ghcr-creds"}]}'
+
+# B) build local e use o registry interno do microk8s (sem credencial)
+microk8s enable registry            # registry em localhost:32000
+make docker-build                   # builda agent-*:latest local
+docker tag agent-handoff:latest localhost:32000/agent-handoff:latest
+docker push localhost:32000/agent-handoff:latest
+# e aponte as imagens do overlay para localhost:32000/agent-*
+```
+
+Deploy e teste:
+
+```bash
 make deploy-dev
 
-# 4. Teste pipeline
-kubectl exec -n agent-system deploy/agent-redator -- bash -c '
+# Teste pipeline
+kubectl exec -n agent-system deploy/agent-redator -c redator -- bash -c '
   echo "ERROR - senha=teste123 token=abc456
   DAG exemplo_dag task task1 failed
   Scheduler heartbeat missed" > /data/in/bruto_teste.txt
 '
 sleep 15
-kubectl exec -n agent-system deploy/agent-redator -- ls -la /data/out
+kubectl exec -n agent-system deploy/agent-redator -c redator -- ls -la /data/out /data/.state
 ```
+
+`-c redator` funciona, mas o container tem o nome do agente no manifesto;
+`kubectl exec` sem `-c` só escolhe automaticamente quando há um único container.
 
 ### Testar com Seus Logs
 
@@ -504,11 +530,13 @@ print(list(Path('/data/in').glob('bruto*.txt')))
 
 ### Imagem não encontrada (ErrImagePull)
 
+No microk8s não existe `k3d image import`: o cluster puxa de um registry.
+Causa mais comum é o pacote do GHCR ser privado (401) — ver "Deploy no
+Kubernetes (microk8s)". Confira o evento antes de supor:
+
 ```bash
-# Rebuild + import
-make docker-build
-k3d image import agent-redator:dev agent-triador:dev agent-especialista:dev agent-handoff:dev -c incident-pipeline
-kubectl rollout restart deployment/agent-redator -n agent-system
+kubectl -n agent-system describe pod -l app=agent-redator | grep -A3 Events
+kubectl -n agent-system get events --sort-by=.lastTimestamp | tail -10
 ```
 
 ### Health check falha (404 /health)

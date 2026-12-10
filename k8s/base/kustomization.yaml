@@ -37,7 +37,9 @@ secretGenerator:
       - openai-api-key=
       - anthropic-api-key=
 
-commonLabels:
-  app.kubernetes.io/name: agent-system
-  app.kubernetes.io/part-of: incident-pipeline
-  app.kubernetes.io/managed-by: kustomize
+labels:
+  - pairs:
+      app.kubernetes.io/name: agent-system
+      app.kubernetes.io/part-of: incident-pipeline
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false

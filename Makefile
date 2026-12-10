@@ -15,8 +15,8 @@ help:
 	@echo "  build         - Build local de todas as imagens Docker"
 	@echo "  docker-build  - Build multi-arch para registry"
 	@echo "  docker-push   - Push para registry"
-	@echo "  deploy-dev    - Deploy no cluster dev (kind/k3d)"
-	@echo "  deploy-prod   - Deploy no cluster prod"
+	@echo "  deploy-dev    - Deploy no cluster dev (microk8s)"
+	@echo "  deploy-prod   - Deploy no cluster prod (exige KUBECONFIG)"
 	@echo "  clean         - Remove artefatos de build"
 	@echo "  adr           - Lista ADRs"
 
@@ -27,6 +27,9 @@ ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 PYTHONPATH := $(ROOT)shared/src:$(ROOT)agents/redator/src:$(ROOT)agents/triador/src:$(ROOT)agents/especialista/src:$(ROOT)agents/handoff/src
 export PYTHONPATH
 PYTHON ?= python3
+# O cluster é microk8s; o kubectl do sistema pode apontar para um contexto
+# antigo (ex.: k3d extinto). KUBECTL=kubectl força o binário do PATH.
+KUBECTL ?= kubectl
 
 # ===================== Installation =====================
 install:
@@ -112,25 +115,25 @@ docker-push:
 
 # ===================== Kubernetes =====================
 deploy-dev:
-	kubectl apply -k k8s/overlays/dev
+	$(KUBECTL) apply -k k8s/overlays/dev
 
 deploy-prod:
-	kubectl apply -k k8s/overlays/prod
+	$(KUBECTL) apply -k k8s/overlays/prod
 
 deploy-%:
 	kubectl apply -k k8s/overlays/$*
 
 diff-dev:
-	kubectl diff -k k8s/overlays/dev
+	$(KUBECTL) diff -k k8s/overlays/dev
 
 diff-prod:
-	kubectl diff -k k8s/overlays/prod
+	$(KUBECTL) diff -k k8s/overlays/prod
 
 undeploy-dev:
-	kubectl delete -k k8s/overlays/dev --ignore-not-found=true
+	$(KUBECTL) delete -k k8s/overlays/dev --ignore-not-found=true
 
 undeploy-prod:
-	kubectl delete -k k8s/overlays/prod --ignore-not-found=true
+	$(KUBECTL) delete -k k8s/overlays/prod --ignore-not-found=true
 
 # ===================== Local Development =====================
 run-redator:

@@ -110,5 +110,7 @@ images:
   - name: agent-handoff
     newTag: latest
 
-commonLabels:
-  environment: production
+labels:
+  - pairs:
+      environment: production
+    includeSelectors: false
