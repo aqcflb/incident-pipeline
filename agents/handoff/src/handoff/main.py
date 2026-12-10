@@ -175,7 +175,7 @@ class HandoffAgent:
 
             # Adiciona assignee se usuário existir
             if payload.assignees:
-                issue_dict["assignee": {"name": payload.assignees[0]}]
+                issue_dict["assignee"] = {"name": payload.assignees[0]}
 
             issue = self.jira_client.create_issue(fields=issue_dict)
             logger.info(f"Jira issue criado: {issue.key}")

@@ -162,6 +162,58 @@ class TestHandoffAgent:
 
         assert resultado["status"] == "skipped"
 
+    def test_enviar_jira_cria_issue_com_assignee(self, agent):
+        """Regressão: issue_dict["assignee": {...}] não é atribuição válida.
+
+        O código antigo lançava TypeError em runtime e caía no except, então
+        TODO handoff para Jira falhava silenciosamente. Aqui o client é fake e
+        verificamos o payload que chega em create_issue.
+        """
+        jira_fake = Mock()
+        jira_fake.create_issue.return_value = Mock(key="INC-42")
+        jira_fake.server_url = "https://jira.interno"
+        agent.jira_client = jira_fake
+
+        payload = agent._montar_payload(
+            ClassificacaoOutput(
+                dominio=Dominio.AIRFLOW, confianca=0.9,
+                severidade=Severidade.HIGH, limpo_id="t",
+            ),
+            None, "conteúdo"
+        )
+
+        resultado = agent._enviar_jira(payload)
+
+        assert resultado["status"] == "success", resultado
+        assert resultado["issue_key"] == "INC-42"
+
+        campos = jira_fake.create_issue.call_args.kwargs["fields"]
+        assert campos["summary"] == payload.titulo
+        assert campos["project"] == {"key": "INC"}
+        # o assignee precisa ser um dict, não um índice de slice
+        assert isinstance(campos["assignee"], dict)
+        assert campos["assignee"]["name"] == payload.assignees[0]
+
+    def test_enviar_jira_sem_assignees(self, agent):
+        jira_fake = Mock()
+        jira_fake.create_issue.return_value = Mock(key="INC-1")
+        jira_fake.server_url = "https://jira.interno"
+        agent.jira_client = jira_fake
+
+        payload = agent._montar_payload(
+            ClassificacaoOutput(
+                dominio=Dominio.AIRFLOW, confianca=0.9,
+                severidade=Severidade.HIGH, limpo_id="t",
+            ),
+            None, "conteúdo"
+        )
+        payload.assignees = []
+
+        resultado = agent._enviar_jira(payload)
+
+        assert resultado["status"] == "success"
+        assert "assignee" not in jira_fake.create_issue.call_args.kwargs["fields"]
+
     def test_enviar_email_sem_config(self, agent):
         """Testa email pulado quando config incompleta."""
         payload = agent._montar_payload(
