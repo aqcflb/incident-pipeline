@@ -46,9 +46,33 @@ Sistema de micro-agentes independentes para processamento automatizado de logs/e
 
 ### Comunicação
 
-- **Fase 1 (Dev/Staging)**: Arquivos em PVC compartilhado (`/data/in`, `/data/out`) + polling watchers
-- **Fase 2 (Produção)**: S3 (objetos) + Kafka (eventos de coordenação)
-- **Contrato**: Schemas Pydantic em `shared/schemas.py` (single source of truth)
+- **Fase 1 (atual, dev e produção de baixa escala)**: Arquivos em PVC compartilhado (`/data/in`, `/data/out`) + polling watchers
+- **Fase 2 (quando houver demanda concreta)**: S3 (objetos) + Kafka (eventos de coordenação)
+- **Contrato**: Schemas Pydantic em `shared/src/agent_shared/schemas.py` (single source of truth)
+
+### Por que a Fase 1 basta hoje
+
+S3 e Kafka são roadmap, não pré-requisito. O que a Fase 1 já resolve:
+
+- **Idempotência persistente**: cada watcher guarda em `/data/.state/*.json` o que já processou
+  (nome + hash do conteúdo), com escrita atômica. Reiniciar o pod **não** reprocessa a fila —
+  o `set()` em memória do código original reprocessava tudo.
+- **Ordem garantida**: o handoff de um incidente ambíguo só dispara quando a análise do
+  especialista existe no disco, então o ticket nunca sai sem causa raiz.
+- **Retry com backoff**: um arquivo que derruba o agente é retentado com espera crescente
+  (até 60s), em vez de a cada 2s para sempre.
+- **Health real**: cada watcher sobe `/health` (stdlib, sem dependência nova), usado pelas
+  probes de liveness/readiness do k8s e pelo `HEALTHCHECK` da imagem.
+
+O que a Fase 1 **não** faz, e por isso S3/Kafka continuam no roadmap:
+
+| Limitação | Quando dói | Solução |
+|-----------|-----------|---------|
+| PVC `ReadWriteOnce` (`k8s/base/pvc.yaml`) | montar o mesmo volume em pods de agentes em nodes diferentes | RWX (NFS/CEPH) ou S3 |
+| Estado por agente, não compartilhado | duas réplicas do mesmo agente | fila (Kafka) com consumer group |
+| Artefatos morrem com o cluster (`local-path`) | retenção/auditoria de longo prazo | S3 com lifecycle (ADR 003) |
+
+Nenhum desses três é bloqueio para o uso atual (um agente por etapa, cluster único).
 
 ### Storage
 
@@ -148,7 +172,7 @@ incident-pipeline/
 │   ├── redator/           # Sanitização de segredos
 │   │   ├── src/redator/
 │   │   ├── tests/
-│   │   ├── watcher.py     # Polling watcher (/data/in → /data/out)
+│   │   ├── watcher.py     # Loop de polling compartilhado + idempotência + /health
 │   │   ├── Dockerfile
 │   │   └── pyproject.toml
 │   ├── triador/           # Classificação de domínio
@@ -172,7 +196,10 @@ incident-pipeline/
 ├── shared/                # Biblioteca comum
 │   ├── src/agent_shared/
 │   │   ├── schemas.py     # Pydantic models (contrato)
-│   │   └── utils.py       # Redaction, logging, pipeline ID
+│   │   ├── utils.py       # Redaction, logging, pipeline ID
+│   │   ├── state.py       # Idempotência persistente dos watchers
+│   │   ├── health.py      # Endpoint /health (stdlib)
+│   │   └── watcher.py     # Loop de polling, backoff e ordenação
 │   ├── tests/
 │   └── pyproject.toml
 ├── k8s/
@@ -198,7 +225,7 @@ incident-pipeline/
 │       ├── datasources/
 │       └── dashboards/
 ├── scripts/
-│   └── watch_and_process.py  # Legacy async watcher
+│   └── verify_watchers_e2e.py  # Integração: 4 watchers em paralelo (make e2e)
 ├── docker-compose.yml     # Stack local completa
 ├── Makefile               # Comandos unificados
 └── .github/workflows/ci-cd.yaml
@@ -215,6 +242,8 @@ incident-pipeline/
 | `LOG_LEVEL` | ✅ | ✅ | ✅ | ✅ |
 | `INPUT_PATH` | ✅ | ✅ | ✅ | ✅ |
 | `OUTPUT_PATH` | ✅ | ✅ | ✅ | ✅ |
+| `STATE_PATH` | ✅ | ✅ | ✅ | ✅ |
+| `HEALTH_PORT` | ✅ | ✅ | ✅ | ✅ |
 | `S3_BUCKET` | ✅ | ✅ | ✅ | ✅ |
 | `LOKI_URL` | ✅ | ✅ | ✅ | ✅ |
 | `MODELO_CLASSIFICACAO` | | ✅ | | |
@@ -224,6 +253,31 @@ incident-pipeline/
 | `CANAIS` | | | | ✅ |
 | `JIRA_PROJECT_KEY` | | | | ✅ |
 | `SLACK_WEBHOOK_URL` (secret) | | | | ✅ |
+
+`STATE_PATH` (default `/data/.state`) guarda o JSON de idempotência de cada watcher —
+precisa estar no PVC, não no filesystem do container, senão o restart reprocessa tudo.
+
+### Health e probes
+
+Cada watcher sobe `GET /health` em `HEALTH_PORT` (default 8080):
+
+```bash
+curl -s localhost:8080/health | jq
+{
+  "status": "ok",
+  "agent": "triador",
+  "uptime_seconds": 412.3,
+  "processados_nesta_sessao": 7,
+  "falhas_nesta_sessao": 0,
+  "arquivos_conhecidos": 184,
+  "ultimo_processamento": "2026-12-10T11:28:31",
+  "em_espera_de_retry": 0
+}
+```
+
+É o mesmo endpoint usado pelo `HEALTHCHECK` da imagem e pelas `livenessProbe`/
+`readinessProbe` dos quatro Deployments (`k8s/base/*-deployment.yaml`). Sem ele um pod
+ficaria `unhealthy` eternamente, porque os agentes não expõem outra API.
 
 ### Secrets (k8s)
 
@@ -316,13 +370,30 @@ make ci  # lint + typecheck + test
 
 ### Cobertura Atual
 
+Medido com `make test-fast` + `--cov` (96 testes):
+
 | Pacote | Coverage |
 |--------|----------|
-| `agent_shared` | 95% |
-| `redator` | 49% |
-| `triador` | 54% |
-| `especialista` | 55% |
-| `handoff` | 53% |
+| `agent_shared` (schemas/utils/state/health/watcher) | 95% |
+| `redator` | 48% |
+| `triador` | 53% |
+| `especialista` | 54% |
+| `handoff` | 56% |
+| **Total** | **68%** |
+
+Os 100% de `schemas.py` e `health.py` cobrem justamente o contrato entre agentes e o endpoint
+que as probes do k8s usam. A cobertura baixa dos agentes é concentrada nos caminhos CLI
+(`main()` / `argparse`), não na lógica de processamento.
+
+### Verificação de integração
+
+```bash
+make e2e    # sobe os 4 watchers em processos separados e valida ordem + idempotência
+```
+
+O script `scripts/verify_watchers_e2e.py` grava um `bruto*.txt`, espera as quatro etapas,
+e falha se o handoff sair sem causa raiz (ordem quebrada) ou se algum arquivo for
+reprocessado numa varredura seguinte.
 
 ---
 

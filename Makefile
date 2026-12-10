@@ -1,6 +1,6 @@
 # Makefile for Agent Architecture
 
-.PHONY: help install test lint typecheck build build-all docker-build docker-push deploy-dev deploy-prod clean
+.PHONY: help install test test-fast e2e lint typecheck format build docker-build docker-push deploy-dev deploy-prod clean adr ci
 
 # Default target
 help:
@@ -20,6 +20,14 @@ help:
 	@echo "  clean         - Remove artefatos de build"
 	@echo "  adr           - Lista ADRs"
 
+# ===================== Environment =====================
+# Testes e execução local não dependem de `pip install -e .`: basta o PYTHONPATH.
+# (Os .pth de instalções antigas podem apontar para um caminho que já não existe.)
+ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+PYTHONPATH := $(ROOT)shared/src:$(ROOT)agents/redator/src:$(ROOT)agents/triador/src:$(ROOT)agents/especialista/src:$(ROOT)agents/handoff/src
+export PYTHONPATH
+PYTHON ?= python3
+
 # ===================== Installation =====================
 install:
 	@echo "Installing shared library..."
@@ -37,19 +45,27 @@ install:
 test: test-shared test-redator test-triador test-especialista test-handoff
 
 test-shared:
-	cd shared && pytest tests -v --cov=agent_shared
+	cd shared && $(PYTHON) -m pytest tests -v --cov=agent_shared
 
 test-redator:
-	cd agents/redator && pytest tests -v --cov=redator
+	cd agents/redator && $(PYTHON) -m pytest tests -v --cov=redator
 
 test-triador:
-	cd agents/triador && pytest tests -v --cov=triador
+	cd agents/triador && $(PYTHON) -m pytest tests -v --cov=triador
 
 test-especialista:
-	cd agents/especialista && pytest tests -v --cov=especialista
+	cd agents/especialista && $(PYTHON) -m pytest tests -v --cov=especialista
 
 test-handoff:
-	cd agents/handoff && pytest tests -v --cov=handoff
+	cd agents/handoff && $(PYTHON) -m pytest tests -v --cov=handoff
+
+# Verificação de integração dos 4 watchers em processos separados.
+e2e:
+	$(PYTHON) scripts/verify_watchers_e2e.py
+
+# Só unitários, rápido e sem cobertura (útil em loop de desenvolvimento).
+test-fast:
+	$(PYTHON) -m pytest shared/tests agents/*/tests -q -p no:warnings
 
 # ===================== Linting & Type Checking =====================
 lint:
@@ -107,16 +123,16 @@ undeploy-prod:
 
 # ===================== Local Development =====================
 run-redator:
-	PYTHONPATH=<caminho-do-checkout>/agents/redator/src python -m redator $(ARGS)
+	$(PYTHON) -m redator $(ARGS)
 
 run-triador:
-	PYTHONPATH=<caminho-do-checkout>/agents/triador/src python -m triador $(ARGS)
+	$(PYTHON) -m triador $(ARGS)
 
 run-especialista:
-	PYTHONPATH=<caminho-do-checkout>/agents/especialista/src python -m especialista $(ARGS)
+	$(PYTHON) -m especialista $(ARGS)
 
 run-handoff:
-	PYTHONPATH=<caminho-do-checkout>/agents/handoff/src python -m handoff $(ARGS)
+	$(PYTHON) -m handoff $(ARGS)
 
 # Pipeline local completo
 run-pipeline:
@@ -124,17 +140,19 @@ run-pipeline:
 	@echo "1. Criando bruto.txt de teste..."
 	@echo "ERROR - senha=secreto123 token=abc123\nDAG example_dag task task1 failed\nScheduler heartbeat missed" > /tmp/bruto.txt
 	@echo "2. Redator..."
-	PYTHONPATH=<caminho-do-checkout>/agents/redator/src python -m redator /tmp/bruto.txt /tmp/limpo.txt
+	$(PYTHON) -m redator /tmp/bruto.txt /tmp/limpo.txt
 	@echo "3. Triador..."
-	PYTHONPATH=<caminho-do-checkout>/agents/triador/src python -m triador /tmp/limpo.txt
+	$(PYTHON) -m triador /tmp/limpo.txt
 	@echo "4. Especialista (se ambíguo)..."
-	@if grep -q "ambíguo.*true" /tmp/limpo.classificacao.json; then \
-		PYTHONPATH=<caminho-do-checkout>/agents/especialista/src python -m especialista /tmp/limpo.classificacao.json; \
+	@if grep -q '"ambíguo": true' /tmp/limpo.classificacao.json; then \
+		$(PYTHON) -m especialista /tmp/limpo.classificacao.json; \
+		ANALISE="--analise /tmp/limpo.classificacao.analise.json"; \
 	else \
 		echo "Classificação clara, pulando especialista"; \
-	fi
-	@echo "5. Handoff..."
-	PYTHONPATH=<caminho-do-checkout>/agents/handoff/src python -m handoff /tmp/limpo.classificacao.json --canais slack
+		ANALISE=""; \
+	fi; \
+	echo "5. Handoff..."; \
+	$(PYTHON) -m handoff /tmp/limpo.classificacao.json $$ANALISE --canais slack
 	@echo "=== Pipeline Concluído ==="
 
 # ===================== Utilities =====================

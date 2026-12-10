@@ -1,19 +1,19 @@
 """
 Testes para shared/utils.py
 """
-import pytest
-from datetime import datetime
 
+import pytest
+
+from agent_shared.schemas import BrutoInput, PipelineRecord
 from agent_shared.utils import (
-    setup_logging,
-    gerar_pipeline_id,
-    salvar_json,
+    PADROES_SENSIVEIS_DEFAULT,
     carregar_json,
     compilar_padroes,
+    gerar_pipeline_id,
     redatar_texto,
-    PADROES_SENSIVEIS_DEFAULT,
+    salvar_json,
+    setup_logging,
 )
-from agent_shared.schemas import PipelineRecord, StatusProcessamento, BrutoInput, LimpoOutput
 
 
 class TestUtils:

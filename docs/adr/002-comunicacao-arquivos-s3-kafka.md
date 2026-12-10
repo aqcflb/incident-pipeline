@@ -26,6 +26,21 @@ Agentes independentes precisam trocar dados: bruto.txt → limpo.txt → classif
 - Necessita lock/coordenação para evitar processamento duplicado
 - PVC ReadWriteMany pode ser gargalo (mitigado com S3 na Fase 2)
 
+## Implementação atual da Fase 1 (atualizada)
+
+- **Deduplicação**: `shared/src/agent_shared/state.py` mantém `/data/.state/processed-<agente>.json`
+  com chave `(nome do arquivo, sha256 do conteúdo)`, escrita atômica via `os.replace`.
+  Restart de pod não reprocessa; conteúdo novo no mesmo nome, sim.
+- **Ordenação**: o loop em `agent_shared/watcher.py` aceita um filtro `deve_processar` que adia
+  um arquivo sem marcá-lo. O handoff usa isso para esperar a `*.analise.json` do especialista,
+  garantindo que o ticket saia com causa raiz.
+- **Falhas**: backoff exponencial (2s → 60s) por arquivo, sem descartá-lo.
+- **Health**: `/health` por watcher (`agent_shared/health.py`), consumido pelas probes do k8s.
+
+O que ainda justifica a Fase 2 é apenas escala/durabilidade: múltiplas réplicas do mesmo
+agente (consumer group) e retenção de artefatos além da vida do cluster. Ver README,
+seção "Por que a Fase 1 basta hoje".
+
 ## Alternativas Consideradas
 1. **gRPC entre agentes**: Baixa latência, mas acoplamento temporal, retry complexo
 2. **REST API**: Padronizado, mas requer service discovery, health checks
