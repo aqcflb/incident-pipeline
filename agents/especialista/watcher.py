@@ -36,6 +36,8 @@ agente = EspecialistaAgent(
         output_path=str(DATA_DIR),
         usar_llm=os.getenv("USAR_LLM", "false").lower() == "true",
         modelo_llm=os.getenv("MODELO_LLM", "gpt-4"),
+        llm_base_url=os.getenv("LLM_BASE_URL") or None,
+        base_conhecimento_path=os.getenv("BASE_CONHECIMENTO_PATH") or None,
         log_level="INFO",
     )
 )

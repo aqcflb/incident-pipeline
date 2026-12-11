@@ -163,12 +163,14 @@ class TriadorConfig(AgentConfig):
     role: Literal[AgenteRole.TRIADOR] = AgenteRole.TRIADOR
     modelo_classificacao: str = "keyword"  # keyword, ml, llm
     threshold_confianca: float = 0.7
+    palavras_chave_path: str | None = None
 
 
 class EspecialistaConfig(AgentConfig):
     role: Literal[AgenteRole.ESPECIALISTA] = AgenteRole.ESPECIALISTA
     usar_llm: bool = True
     modelo_llm: str = "gpt-4"
+    llm_base_url: str | None = None
     base_conhecimento_path: str | None = None
 
 

@@ -34,6 +34,7 @@ agente = TriadorAgent(
         output_path=str(DATA_DIR),
         modelo_classificacao=os.getenv("MODELO_CLASSIFICACAO", "keyword"),
         threshold_confianca=float(os.getenv("THRESHOLD_CONFIANCA", "0.7")),
+        palavras_chave_path=os.getenv("PALAVRAS_CHAVE_PATH") or None,
         log_level="INFO",
     )
 )
