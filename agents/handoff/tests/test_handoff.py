@@ -290,6 +290,47 @@ class TestHandoffAgent:
             assert updated["handoff"] is not None
             assert "handoff_resultados" in updated.get("metadata", {})
 
+    def test_processar_classificacao_recupera_conteudo_do_record_sidecar(self, agent):
+        """
+        Regressão: watchers passam *.classificacao.json; o handoff precisa
+        recuperar o conteúdo sanitizado do sidecar em vez de enviar texto vazio.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            record_path = base / "incidente_limpo.record.json"
+            classif_path = base / "incidente_limpo.classificacao.json"
+
+            record = PipelineRecord(
+                pipeline_id="pipe-handoff-sidecar",
+                bruto=BrutoInput(conteudo=None, fonte="bruto.txt"),
+                limpo=LimpoOutput(
+                    conteudo="ERROR: DAG faturamento_diario falhou no scheduler",
+                    redacoes_aplicadas=["senha"],
+                ),
+                status=StatusProcessamento.CLASSIFIED,
+            )
+            salvar_json(record_path, record)
+
+            classificacao = ClassificacaoOutput(
+                dominio=Dominio.AIRFLOW,
+                confianca=0.9,
+                severidade=Severidade.HIGH,
+                tags=["dag", "scheduler"],
+                limpo_id="pipe-handoff-sidecar",
+            )
+            salvar_json(classif_path, classificacao)
+
+            agent._enviar_slack = Mock(return_value={"status": "success"})
+            agent._enviar_jira = Mock(return_value={"status": "skipped", "reason": "no client"})
+
+            agent.processar(classif_path)
+
+            payload_salvo = json.loads(
+                (base / "incidente_limpo.classificacao.handoff.json").read_text(encoding="utf-8")
+            )
+            assert "faturamento_diario" in payload_salvo["descricao"]
+            assert "conteúdo não disponível" not in payload_salvo["descricao"]
+
 
 class TestRunHandoff:
     """Testes de integração."""

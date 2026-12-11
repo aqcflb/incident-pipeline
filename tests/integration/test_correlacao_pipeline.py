@@ -82,3 +82,68 @@ class TestCorrelacaoPontaAPonta:
         assert visto.get("record_existe") is True, (
             "o .txt foi publicado antes do record; o triador geraria um id novo"
         )
+
+    def test_conteudo_sanitizado_chega_ao_especialista_e_handoff_via_classificacao(self, tmp_path):
+        """
+        Regressão do fluxo real dos watchers: cada etapa passa o artefato da
+        etapa anterior (*.classificacao.json) e o conteúdo sanitizado precisa
+        chegar até a análise do especialista e o payload de handoff (sem segredo).
+        """
+        from unittest.mock import Mock
+
+        from agent_shared.schemas import (
+            AgenteRole,
+            EspecialistaConfig,
+            HandoffConfig,
+            RedatorConfig,
+            TriadorConfig,
+        )
+        from especialista.main import EspecialistaAgent
+        from handoff.main import HandoffAgent
+        from redator.main import RedatorAgent
+        from triador.main import TriadorAgent
+
+        bruto = tmp_path / "bruto_xcom.txt"
+        bruto.write_text(
+            "ERROR senha=SEGREDO_TESTE DAG pipeline_xcom falhou: XCom muito grande (memory error)\n",
+            encoding="utf-8",
+        )
+        limpo = tmp_path / "bruto_xcom_limpo.txt"
+
+        RedatorAgent(
+            RedatorConfig(role=AgenteRole.REDATOR, input_path=str(bruto), output_path=str(limpo))
+        ).processar(bruto, limpo)
+
+        TriadorAgent(
+            TriadorConfig(role=AgenteRole.TRIADOR, input_path=str(tmp_path), output_path=str(tmp_path))
+        ).processar(limpo)
+
+        classif_path = tmp_path / "bruto_xcom_limpo.classificacao.json"
+        analise = EspecialistaAgent(
+            EspecialistaConfig(
+                role=AgenteRole.ESPECIALISTA,
+                input_path=str(classif_path),
+                output_path=str(tmp_path),
+                usar_llm=False,
+            )
+        ).processar(classif_path)
+        assert "xcom" in analise.causa_raiz.lower()
+
+        analise_path = tmp_path / "bruto_xcom_limpo.classificacao.analise.json"
+        handoff = HandoffAgent(
+            HandoffConfig(
+                role=AgenteRole.HANDOFF,
+                input_path=str(classif_path),
+                output_path=str(tmp_path),
+                canais=["slack"],
+            )
+        )
+        handoff._enviar_slack = Mock(return_value={"status": "success"})  # type: ignore[method-assign]
+        handoff.processar(classif_path, analise_path)
+
+        payload = json.loads(
+            (tmp_path / "bruto_xcom_limpo.classificacao.handoff.json").read_text(encoding="utf-8")
+        )
+        assert "pipeline_xcom" in payload["descricao"]
+        assert "SEGREDO_TESTE" not in payload["descricao"]
+        assert "conteúdo não disponível" not in payload["descricao"]

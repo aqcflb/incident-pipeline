@@ -149,6 +149,11 @@ def main() -> int:
         esperar(lambda: len(webhook.recebidas) >= 1, "mensagem entregue ao webhook")
         enviado = json.dumps(webhook.recebidas[0])
         assert "airflow" in enviado.lower(), "payload entregue não descreve o incidente"
+        assert "exemplo_dag" in enviado, "conteúdo sanitizado do log não chegou ao webhook"
+        assert "segredo123" not in enviado and "abc456" not in enviado, "segredo vazou no webhook"
+        assert "conteúdo não disponível" not in payload.get("descricao", ""), (
+            "handoff não carregou conteúdo limpo do record sidecar"
+        )
 
         # Idempotência: nada deve ser reprocessado nas próximas varreduras.
         antes = {p.name: p.stat().st_mtime_ns for p in SAIDA.glob("*.json")}
