@@ -113,11 +113,42 @@ class TriadorAgent:
         self.config = config
         self.modelo = config.modelo_classificacao
         self.threshold = config.threshold_confianca
+        self.palavras_chave: dict[Dominio, list[str]] = {
+            dominio: list(palavras) for dominio, palavras in PALAVRAS_CHAVE_DOMINIO.items()
+        }
         self._ml_model = None
         self._ml_vectorizer = None
 
+        if config.palavras_chave_path:
+            self._carregar_palavras_chave(config.palavras_chave_path)
+
         if self.modelo == "ml":
             self._init_ml()
+
+    def _carregar_palavras_chave(self, path: str) -> None:
+        """Mescla palavras-chave adicionais de um arquivo JSON (domínio -> lista)."""
+        import json
+
+        try:
+            with open(path, encoding="utf-8") as f:
+                extras = json.load(f)
+            if not isinstance(extras, dict):
+                return
+            for dominio_str, palavras in extras.items():
+                if not isinstance(palavras, list):
+                    continue
+                try:
+                    dominio = Dominio(dominio_str)
+                except ValueError:
+                    continue
+                existentes = self.palavras_chave.setdefault(dominio, [])
+                for palavra in palavras:
+                    termo = str(palavra).strip().lower()
+                    if termo and termo not in existentes:
+                        existentes.append(termo)
+            logger.info(f"Palavras-chave customizadas carregadas: {path}")
+        except Exception as e:
+            logger.warning(f"Erro ao carregar palavras-chave customizadas: {e}")
 
     def _init_ml(self) -> None:
         """Inicializa modelo ML se disponível."""
@@ -148,12 +179,17 @@ class TriadorAgent:
             self.modelo = "keyword"
 
     def _classificar_keyword(self, texto: str) -> tuple[Dominio, float, list[str]]:
-        """Classifica usando keyword matching."""
+        """Classifica usando keyword matching calibrado (B-11).
+
+        A confiança considera (1) quantidade de termos distintos encontrados no
+        domínio vencedor — sem punir domínios com vocabulário maior — e (2)
+        separação em relação ao segundo colocado (empates viram ambíguos).
+        """
         texto_lower = texto.lower()
         scores: dict[Dominio, int] = {}
         tags_encontradas: list[str] = []
 
-        for dominio, palavras in PALAVRAS_CHAVE_DOMINIO.items():
+        for dominio, palavras in self.palavras_chave.items():
             score = 0
             for palavra in palavras:
                 if palavra.lower() in texto_lower:
@@ -170,10 +206,14 @@ class TriadorAgent:
 
         melhor_dominio = max(scores, key=lambda d: scores[d])
         max_score = scores[melhor_dominio]
+        segundo_score = max(
+            (s for d, s in scores.items() if d != melhor_dominio),
+            default=0,
+        )
 
-        # Normaliza confiança (heurística simples)
-        total_palavras = len(PALAVRAS_CHAVE_DOMINIO[melhor_dominio])
-        confianca = min(max_score / max(total_palavras * 0.3, 1), 1.0)
+        forca_hits = max_score / (max_score + 1.0)
+        dominancia = 0.5 + 0.5 * (max_score / (max_score + segundo_score))
+        confianca = round(min(forca_hits * dominancia, 1.0), 4)
 
         return melhor_dominio, confianca, tags_encontradas
 
