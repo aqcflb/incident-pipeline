@@ -76,8 +76,16 @@ test-fast:
 	$(PYTHON) -m pytest shared/tests agents/*/tests tests/integration -q -p no:warnings
 
 # ===================== Linting & Type Checking =====================
+# Roda POR PACOTE, igual ao CI. Da raiz o ruff não lê o ruff.toml de cada
+# pacote, então `make lint` passava enquanto o CI (ruff check src tests dentro
+# do pacote) falhava — foi assim que imports sobrando chegaram ao main.
 lint:
-	ruff check shared/src agents/*/src agents/*/tests
+	cd shared && ruff check src tests
+	cd agents/redator && ruff check src tests
+	cd agents/triador && ruff check src tests
+	cd agents/especialista && ruff check src tests
+	cd agents/handoff && ruff check src tests
+	$(PYTHON) -m ruff check tests/integration scripts
 
 # Roda mypy por pacote: a partir da raiz o mypy não enxerga o
 # [tool.mypy] de cada pyproject.toml, e aí a config não se aplica.

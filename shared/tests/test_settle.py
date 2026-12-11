@@ -6,9 +6,6 @@ a varredura do triador pegava o arquivo com 300 KB de 2 MB, hasheava o parcial
 e classificava. Pior: o prefixo podia ainda conter segredo não redatado.
 """
 import time
-from pathlib import Path
-
-import pytest
 
 from agent_shared.state import EstadoProcessados
 from agent_shared.watcher import Assinatura, Varredura

@@ -10,11 +10,8 @@ Cada teste aqui falha no código anterior e passa no atual.
 """
 import json
 import threading
-import time
-from pathlib import Path
 
 import pytest
-
 from agent_shared.schemas import AgenteRole, BrutoInput, HandoffConfig, PipelineRecord
 from agent_shared.state import EstadoProcessados
 from agent_shared.utils import carregar_json, salvar_json
@@ -27,8 +24,8 @@ class TestSegredoNaoVazaParaORecord:
     """
 
     def test_record_nao_contem_bruto_original(self, tmp_path):
-        from redator.main import RedatorAgent
         from agent_shared.schemas import RedatorConfig
+        from redator.main import RedatorAgent
 
         entrada = tmp_path / "bruto.txt"
         saida = tmp_path / "limpo.txt"
@@ -47,8 +44,8 @@ class TestSegredoNaoVazaParaORecord:
         assert "SENHA_SECRETA" not in saida.read_text(encoding="utf-8")
 
     def test_record_guarda_referencia_ao_bruto(self, tmp_path):
-        from redator.main import RedatorAgent
         from agent_shared.schemas import RedatorConfig
+        from redator.main import RedatorAgent
 
         entrada = tmp_path / "bruto.txt"
         saida = tmp_path / "limpo.txt"
@@ -97,8 +94,8 @@ class TestHandoffNaoSilencia:
 
     def test_watcher_nao_marca_quando_handoff_falha(self, tmp_path):
         """A chave não pode ser gravada: o arquivo precisa ser retentado."""
-        from handoff.main import HandoffAgent
         from agent_shared.watcher import Varredura
+        from handoff.main import HandoffAgent
 
         self._classificacao(tmp_path)
         agente = HandoffAgent(HandoffConfig(
@@ -150,8 +147,8 @@ class TestEscritaAtomica:
 
     def test_redator_grava_txt_atomicamente(self, tmp_path):
         """O triador faz glob no mesmo diretório; o nome final só aparece pronto."""
-        from redator.main import RedatorAgent
         from agent_shared.schemas import RedatorConfig
+        from redator.main import RedatorAgent
 
         entrada = tmp_path / "bruto.txt"
         entrada.write_text("ERROR senha=x\n")
@@ -166,8 +163,8 @@ class TestEscritaAtomica:
 
     def test_redator_cria_diretorio_de_saida(self, tmp_path):
         """Em k8s o mountPath /data esconde o /data/out criado no Dockerfile."""
-        from redator.main import RedatorAgent
         from agent_shared.schemas import RedatorConfig
+        from redator.main import RedatorAgent
 
         entrada = tmp_path / "bruto.txt"
         entrada.write_text("ERROR senha=x\n")

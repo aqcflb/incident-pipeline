@@ -7,15 +7,11 @@ no Jira para o mesmo incidente. Os testes abaixo usam processos reais — não
 threads — porque `mkdir` atômico é a primitiva que estamos exercitando, e
 threads no mesmo processo não provam nada sobre dois pods.
 """
-import json
-import multiprocessing as mp
-import os
 import time
-from pathlib import Path
 
 import pytest
 
-from agent_shared.leases import TTL_LEASE_DEFAULT, RegistroLeases
+from agent_shared.leases import RegistroLeases
 
 
 class TestReivindicacao:

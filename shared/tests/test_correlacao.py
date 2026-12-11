@@ -9,10 +9,10 @@ classificação `pipe-...7bb47d332fc8-0001`. Nenhum join possível.
 import json
 
 from agent_shared.utils import (
+    atualizar_record_sidecar,
     caminho_record,
     ler_pipeline_id,
     salvar_json,
-    atualizar_record_sidecar,
 )
 
 

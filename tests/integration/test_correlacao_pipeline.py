@@ -4,15 +4,16 @@ mora em tests/integration e não em shared/tests.
 """
 import json
 
+
 class TestCorrelacaoPontaAPonta:
     """O teste que fecha B-03: o mesmo id em todas as etapas."""
 
     def test_pipeline_completo_usa_um_unico_id(self, tmp_path):
         import contextlib
 
+        from agent_shared.schemas import AgenteRole, RedatorConfig, TriadorConfig
         from redator.main import RedatorAgent
         from triador.main import TriadorAgent
-        from agent_shared.schemas import AgenteRole, RedatorConfig, TriadorConfig
 
         bruto = tmp_path / "bruto_1.txt"
         bruto.write_text("ERROR senha=x DAG failed scheduler")
@@ -54,9 +55,9 @@ class TestCorrelacaoPontaAPonta:
         import os
         from unittest.mock import patch
 
-        from redator.main import RedatorAgent
         from agent_shared.schemas import AgenteRole, RedatorConfig
         from agent_shared.utils import caminho_record
+        from redator.main import RedatorAgent
 
         bruto = tmp_path / "bruto_ordem.txt"
         bruto.write_text("ERROR senha=x DAG failed")
