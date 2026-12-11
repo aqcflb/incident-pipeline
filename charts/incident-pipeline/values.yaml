@@ -1,0 +1,123 @@
+# Defaults seguros e amigáveis a GitOps (Argo CD / Flux).
+# Este chart NÃO cria Secrets com valores vazios: forneça `existingSecret`
+# gerenciado fora do chart (SealedSecrets, ExternalSecrets ou Vault).
+
+image:
+  registry: ghcr.io/iamcflb/incident-pipeline
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Secret já existente no namespace contendo chaves opcionais:
+# google-chat-webhook-url, slack-webhook-url, teams-webhook-url,
+# jira-url, jira-user, jira-token, smtp-host, smtp-port, smtp-user,
+# smtp-pass, email-from, email-to, openai-api-key, anthropic-api-key,
+# ingest-auth-token.
+existingSecret: "agent-secrets"
+
+logLevel: "INFO"
+
+storage:
+  existingClaim: ""
+  storageClassName: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 5Gi
+
+security:
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+  networkPolicy:
+    enabled: true
+
+# ConfigMaps opcionais criados fora do chart para adaptar o pipeline ao seu
+# ambiente sem alterar código nem embutir dados privados no repositório.
+customConfig:
+  # ConfigMap com chave `patterns.txt` (um regex por linha) montado no Redator.
+  redactionPatternsConfigMap: ""
+  # ConfigMap com chave `keywords.json` montado no Triador.
+  triadorKeywordsConfigMap: ""
+  # ConfigMap com arquivos `*.json` de runbooks/causas montado no Especialista.
+  especialistaKbConfigMap: ""
+
+agents:
+  redator:
+    replicas: 1
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
+
+  triador:
+    replicas: 1
+    modeloClassificacao: "keyword"
+    thresholdConfianca: "0.7"
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 512Mi
+
+  especialista:
+    replicas: 1
+    usarLlm: false
+    modeloLlm: "gpt-4"
+    # Para LLM local/corporativo OpenAI-compatible (Ollama, vLLM, LiteLLM):
+    llmBaseUrl: ""
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+
+  handoff:
+    replicas: 1
+    canais: "google_chat"
+    jiraProjectKey: "INC"
+    # "auto" | "4" | "6" (use "4" em redes com DNS AAAA sem rota IPv6)
+    httpIpFamily: "auto"
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 200m
+        memory: 512Mi
+
+ingest:
+  enabled: false
+  replicas: 1
+  port: 8081
+  maxBytes: "2097152"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}

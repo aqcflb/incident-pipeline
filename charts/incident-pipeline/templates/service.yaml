@@ -1,0 +1,18 @@
+{{- range $agent := list "redator" "triador" "especialista" "handoff" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-{{ $agent }}
+  labels:
+    {{- include "incident-pipeline.labels" $ | nindent 4 }}
+    app: agent-{{ $agent }}
+    component: {{ $agent }}
+spec:
+  selector:
+    app: agent-{{ $agent }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+{{- end }}

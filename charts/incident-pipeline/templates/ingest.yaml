@@ -1,0 +1,99 @@
+{{- if .Values.ingest.enabled }}
+{{- $pvc := include "incident-pipeline.pvcName" . -}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-ingest
+  labels:
+    {{- include "incident-pipeline.labels" . | nindent 4 }}
+    app: agent-ingest
+    component: ingest
+spec:
+  replicas: {{ .Values.ingest.replicas }}
+  selector:
+    matchLabels:
+      app: agent-ingest
+  template:
+    metadata:
+      labels:
+        {{- include "incident-pipeline.labels" . | nindent 8 }}
+        app: agent-ingest
+        component: ingest
+    spec:
+      serviceAccountName: agent-redator
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.security.podSecurityContext | nindent 8 }}
+      containers:
+        - name: ingest
+          image: {{ printf "%s/agent-redator:%s" .Values.image.registry .Values.image.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "redator.ingest"]
+          securityContext:
+            {{- toYaml .Values.security.containerSecurityContext | nindent 12 }}
+          env:
+            - name: INPUT_PATH
+              value: "/data/in"
+            - name: INGEST_PORT
+              value: {{ .Values.ingest.port | quote }}
+            - name: INGEST_MAX_BYTES
+              value: {{ .Values.ingest.maxBytes | quote }}
+            {{- if .Values.existingSecret }}
+            - name: INGEST_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: ingest-auth-token
+                  optional: true
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.ingest.port }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.ingest.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data/in
+              subPath: in
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $pvc }}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-ingest
+  labels:
+    {{- include "incident-pipeline.labels" . | nindent 4 }}
+    app: agent-ingest
+    component: ingest
+spec:
+  selector:
+    app: agent-ingest
+  ports:
+    - name: http
+      port: {{ .Values.ingest.port }}
+      targetPort: http
+{{- end }}
