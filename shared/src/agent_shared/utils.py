@@ -19,6 +19,23 @@ from .schemas import PipelineRecord, StatusProcessamento
 _pipeline_id_counter = 0
 
 
+class _JsonLogFormatter(logging.Formatter):
+    """Serializa registros de log como JSON válido (uma linha por evento).
+
+    Usar `json.dumps` evita JSON malformado e log injection quando a mensagem
+    contém aspas ou quebras de linha.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        payload = {
+            "timestamp": self.formatTime(record, self.datefmt),
+            "level": record.levelname,
+            "agent": record.name,
+            "message": record.getMessage(),
+        }
+        return json.dumps(payload, ensure_ascii=False)
+
+
 def setup_logging(level: str = "INFO", agent_name: str = "agent") -> logging.Logger:
     """Configura logging estruturado JSON para Loki."""
     logger = logging.getLogger(agent_name)
@@ -26,11 +43,7 @@ def setup_logging(level: str = "INFO", agent_name: str = "agent") -> logging.Log
 
     if not logger.handlers:
         handler = logging.StreamHandler()
-        formatter = logging.Formatter(
-            '{"timestamp": "%(asctime)s", "level": "%(levelname)s", '
-            '"agent": "%(name)s", "message": "%(message)s"}'
-        )
-        handler.setFormatter(formatter)
+        handler.setFormatter(_JsonLogFormatter())
         logger.addHandler(handler)
 
     return logger
@@ -176,26 +189,97 @@ def atualizar_pipeline_record(
 
 # Ordem importa: patterns mais específicos primeiro
 PADROES_SENSIVEIS_DEFAULT = [
+    # Chaves privadas PEM multi-linha (antes de padrões por linha)
+    (
+        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z0-9 ]*PRIVATE KEY-----",
+        "private_key",
+    ),
     # JWT (deve vir antes de token genérico) - matcha JWT puro ou prefixado
     (r"(?i)(?:token\s*[:=]\s*)?(eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)", "jwt"),
-    # Senhas
-    (r"(?i)(senha|password|pwd|pass)\s*[:=]\s*[^\s]+", "senha"),
+    # Webhooks com segredo na URL (Slack, Google Chat)
+    (r"https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+", "webhook"),
+    (r"(?i)https://chat\.googleapis\.com/v1/spaces/[^\s\"'<>]+", "webhook"),
+    # Tokens de plataformas conhecidas sem prefixo key=value
+    (r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b", "token"),
+    (r"\bglpat-[A-Za-z0-9_-]{20,}\b", "token"),
+    (r"\b(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj-)?[A-Za-z0-9_-]{20,})\b", "token"),
+    # Headers Authorization: Bearer <opaco> / Basic <base64>
+    (r"(?i)Authorization\s*:\s*Bearer\s+(?!token\s*[:=]|\[REDACTED:)[^\s\"']+", "token"),
+    (r"(?i)Authorization\s*:\s*Basic\s+[A-Za-z0-9+/=]{6,}", "token"),
+    # XML configs (Hadoop/Hive/Spring): <name>...Password</name><value>...</value> e tags diretas
+    (
+        r"(?i)<name>[^<]*(?:password|secret|token|keytab)[^<]*</name>\s*<value>[^<]+</value>",
+        "senha",
+    ),
+    (r"(?i)<(?:password|secret|token|apikey|api_key)>[^<]+</(?:password|secret|token|apikey|api_key)>", "senha"),
+    # Database / JDBC URLs com credencial embutida
+    (
+        r"(?i)(?:jdbc:)?(?:postgresql|postgres|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|hive2|trino|oracle:thin)://[^:\s/@]+:[^@\s]+@",
+        "db_url",
+    ),
+    # Senhas (com ou sem aspas, inclusive JSON/YAML)
+    (
+        r'(?i)(?:"?\b(?:senha|password|pwd|pass)\b"?)\s*[:=]\s*(?:"[^"\r\n]+"|\'[^\'\r\n]+\'|[^\s,;]+)',
+        "senha",
+    ),
     # Tokens específicos (access_token, refresh_token, api_key, apikey)
-    (r"(?i)(access_token|refresh_token|api_key|apikey)\s*[:=]\s*[^\s]+", "token"),
+    (
+        r'(?i)(?:"?\b(?:access_token|refresh_token|api_key|apikey)\b"?)\s*[:=]\s*(?:"[^"\r\n]+"|\'[^\'\r\n]+\'|[^\s,;]+)',
+        "token",
+    ),
     # Token genérico (não JWT)
-    (r"(?i)token\s*[:=]\s*(?![A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.)[^\s]+", "token"),
+    (
+        r'(?i)(?:"?\btoken\b"?)\s*[:=]\s*(?![A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.)(?:"[^"\r\n]+"|\'[^\'\r\n]+\'|[^\s,;]+)',
+        "token",
+    ),
     # Secrets
-    (r"(?i)(secret|client_secret)\s*[:=]\s*[^\s]+", "secret"),
+    (
+        r'(?i)(?:"?\b(?:secret|client_secret)\b"?)\s*[:=]\s*(?:"[^"\r\n]+"|\'[^\'\r\n]+\'|[^\s,;]+)',
+        "secret",
+    ),
     # Keytab / Kerberos
-    (r"(?i)keytab\s*[:=]\s*[^\s]+", "keytab"),
+    (r'(?i)(?:"?\bkeytab\b"?)\s*[:=]\s*(?:"[^"\r\n]+"|\'[^\'\r\n]+\'|[^\s,;]+)', "keytab"),
     # AWS
     (r"AKIA[0-9A-Z]{16}", "aws_access_key"),
-    (r"(?i)aws_secret_access_key\s*[:=]\s*[^\s]+", "aws_secret"),
-    # Database URLs
-    (r"(?i)(postgres|mysql|mongodb|redis)://[^:]+:[^@]+@", "db_url"),
+    (
+        r'(?i)(?:"?\baws_secret_access_key\b"?)\s*[:=]\s*(?:"[^"\r\n]+"|\'[^\'\r\n]+\'|[^\s,;]+)',
+        "aws_secret",
+    ),
     # Generic key=value patterns
-    (r"(?i)(private_key|ssh_key|cert)\s*[:=]\s*[^\s]+", "private_key"),
+    (
+        r'(?i)(?:"?\b(?:private_key|ssh_key|cert)\b"?)\s*[:=]\s*(?:"[^"\r\n]+"|\'[^\'\r\n]+\'|[^\s,;]+)',
+        "private_key",
+    ),
 ]
+
+
+def carregar_padroes_customizados(
+    caminho: str | Path | None = None,
+    inline: str | None = None,
+) -> list[str]:
+    """Carrega padrões regex extras de arquivo (um por linha) e/ou string inline.
+
+    Permite que cada ambiente adicione regras próprias (ex.: padrões de host,
+    domínio interno ou formatos corporativos) via ConfigMap/env sem alterar o
+    código do projeto. Linhas vazias e comentários iniciados por '#' são ignorados.
+    """
+    padroes: list[str] = []
+
+    if caminho:
+        path = Path(caminho)
+        if path.is_file():
+            for linha in path.read_text(encoding="utf-8").splitlines():
+                limpa = linha.strip()
+                if limpa and not limpa.startswith("#"):
+                    padroes.append(limpa)
+
+    if inline:
+        for item in re.split(r"(?:\r?\n|;;)", inline):
+            limpa = item.strip()
+            if limpa and not limpa.startswith("#"):
+                padroes.append(limpa)
+
+    return padroes
 
 
 def compilar_padroes(padroes_customizados: list[str] | None = None) -> list[tuple[re.Pattern, str]]:
