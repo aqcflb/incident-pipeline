@@ -283,7 +283,6 @@ class HandoffAgent:
         """Envia para Teams via webhook."""
         import os
 
-        import requests
         teams_webhook = os.getenv("TEAMS_WEBHOOK_URL")
 
         if not teams_webhook:
@@ -311,7 +310,9 @@ class HandoffAgent:
                 }]
             }
 
-            response = requests.post(teams_webhook, json=card, timeout=10)
+            from handoff.http_client import post_webhook
+
+            response = post_webhook(teams_webhook, card, timeout=10)
             response.raise_for_status()
             logger.info("Mensagem Teams enviada")
             return {"status": "success"}
@@ -328,8 +329,6 @@ class HandoffAgent:
         dependência deste agente (diferente do Slack, que exigia extra).
         """
         import os
-
-        import requests
 
         webhook = os.getenv("GOOGLE_CHAT_WEBHOOK_URL") or self.config.google_chat_webhook_url
         if not webhook:
@@ -384,7 +383,9 @@ class HandoffAgent:
         }
 
         try:
-            resposta = requests.post(webhook, json=mensagem, timeout=15)
+            from handoff.http_client import post_webhook
+
+            resposta = post_webhook(webhook, mensagem, timeout=15)
             if resposta.status_code != 200:
                 # Webhook do Chat devolve 4xx com corpo explicando o motivo
                 # (webhook revogado, sala apagada, payload inválido).

@@ -31,6 +31,7 @@ from typing import Any
 
 from .health import iniciar_health_server
 from .leases import TTL_LEASE_DEFAULT, RegistroLeases
+from .retention import limpar_arquivos_antigos
 from .state import EstadoProcessados, chave_arquivo
 
 MAX_BACKOFF_SEGUNDOS = 60
@@ -234,6 +235,7 @@ def rodar_watcher(
     logger: logging.Logger | None = None,
     ttl_lease: int = TTL_LEASE_DEFAULT,
     settle_segundos: float = SETTLE_SEGUNDOS_DEFAULT,
+    retention_days: float = 0.0,
 ) -> None:
     """
     Executa o laço de polling até ser interrompido (SIGINT/SIGTERM).
@@ -291,7 +293,7 @@ def rodar_watcher(
         try:
             varredura.executar()
             varreduras += 1
-            # A cada ~30 varreduras (~1 min), varre leases de pods mortos.
+            # A cada ~30 varreduras (~1 min), varre leases de pods mortos e retenção.
             if varreduras % 30 == 0:
                 try:
                     removidos = leases.limpar_expirados()
@@ -299,6 +301,10 @@ def rodar_watcher(
                         log.info("leases expirados removidos: %d", removidos)
                 except OSError as e:
                     log.warning("falha ao limpar leases: %s", e)
+                if retention_days > 0:
+                    expirados = limpar_arquivos_antigos(diretorio, retention_days)
+                    if expirados:
+                        log.info("arquivos removidos por retencao: %d", expirados)
         except Exception as e:  # noqa: BLE001 - o watcher não pode morrer
             # Nada no laço deve matar o watcher; o pior caso é uma varredura perdida.
             log.error("erro na varredura: %s", e)
