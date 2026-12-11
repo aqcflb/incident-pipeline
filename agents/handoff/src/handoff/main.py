@@ -29,7 +29,7 @@ from agent_shared.schemas import (
     StatusProcessamento,
 )
 from agent_shared.utils import (
-    atualizar_pipeline_record,
+    atualizar_record_sidecar,
     carregar_json,
     salvar_json,
     setup_logging,
@@ -480,15 +480,15 @@ class HandoffAgent:
             )
 
         # Atualiza record se existir
-        if record is not None:
-            record = atualizar_pipeline_record(
-                record,
-                StatusProcessamento.HANDOFF_SENT,
-                handoff=payload
-            )
-            record.metadata = record.metadata or {}
-            record.metadata["handoff_resultados"] = resultados
-            salvar_json(entrada_path, record)
+        # B-03: record sidecar. Antes salvava em cima do arquivo de entrada e
+        # nunca rodava no caminho real (o watcher passa .classificacao.json,
+        # e o record vinha de um parse que falhava).
+        atualizar_record_sidecar(
+            entrada_path,
+            status=StatusProcessamento.HANDOFF_SENT,
+            handoff=payload,
+            metadata={"handoff_resultados": resultados},
+        )
 
         return resultados
 

@@ -23,6 +23,7 @@ def _varredura(tmp_path, processar, **kwargs):
     entrada = tmp_path / "in"
     entrada.mkdir(exist_ok=True)
     kwargs.setdefault("estado", EstadoProcessados(tmp_path / "estado.json"))
+    kwargs.setdefault("settle_segundos", 0)
     return Varredura(
         agent_name="test",
         diretorio=entrada,
@@ -69,6 +70,7 @@ class TestVarreduraBasica:
             processar=processar,
             estado=EstadoProcessados(estado_path),  # novo processo, mesmo disco
             logger=log_silencioso,
+            settle_segundos=0,
         )
         assert v2.executar() == 0
         assert chamadas == ["a.txt"]

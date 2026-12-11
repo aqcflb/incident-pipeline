@@ -106,8 +106,10 @@ class TestHandoffNaoSilencia:
             output_path=str(tmp_path), canais=["slack"], slack_webhook_url="",
         ))
         estado = EstadoProcessados(tmp_path / "state.json")
+        # settle_segundos=0: aqui o alvo é o comportamento de falha, não o
+        # settle (que é coberto em shared/tests/test_settle.py).
         v = Varredura("handoff", tmp_path, "*.classificacao.json",
-                      lambda p: agente.processar(p, None), estado)
+                      lambda p: agente.processar(p, None), estado, settle_segundos=0)
 
         assert v.executar() == 0
         assert len(estado) == 0, "nada entregue não pode virar 'processado'"

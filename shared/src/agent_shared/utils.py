@@ -45,6 +45,83 @@ def gerar_pipeline_id(conteudo: str) -> str:
     return f"pipe-{timestamp}-{hash_curto}-{_pipeline_id_counter:04d}"
 
 
+def caminho_record(artefato: str | Path) -> Path:
+    """
+    Record sidecar de um artefato (B-03).
+
+    A cadeia, para bruto_001.txt:
+        bruto_001_limpo.txt                    <- consumido pelo triador
+        bruto_001_limpo.record.json            <- sidecar com o pipeline_id
+        bruto_001_limpo.classificacao.json
+        bruto_001_limpo.classificacao.analise.json
+        bruto_001_limpo.classificacao.handoff.json
+
+    Qualquer sufixo derivado do MESMO stem aponta para o mesmo record, então
+    nenhuma etapa precisa receber o caminho do record explicitamente.
+    """
+    artefato = Path(artefato)
+    nome = artefato.name
+    # Ordem importa: o mais específico primeiro.
+    for sufixo in (
+        ".classificacao.analise.json",
+        ".classificacao.handoff.json",
+        ".classificacao.json",
+        ".analise.json",
+    ):
+        if nome.endswith(sufixo):
+            base = nome[: -len(sufixo)]
+            return artefato.with_name(f"{base}.record.json")
+
+    if nome.endswith(".record.json"):
+        return artefato
+
+    if nome.endswith("_limpo.txt"):
+        return artefato.with_name(f"{nome[: -len('.txt')]}.record.json")
+
+    if nome.endswith(".txt"):
+        return artefato.with_name(f"{nome[: -len('.txt')]}_limpo.record.json")
+
+    return artefato.with_name(f"{artefato.stem}.record.json")
+
+
+def ler_pipeline_id(artefato: str | Path) -> str | None:
+    """
+    pipeline_id do record sidecar, se existir. None quando não há record.
+
+    Usado para CORRELACIONAR as etapas; a ausência não é erro (o artefato pode
+    ter vindo de fora do pipeline), então quem chama deve gerar um id novo.
+    """
+    caminho = caminho_record(artefato)
+    if not caminho.exists():
+        return None
+    try:
+        dados = json.loads(caminho.read_text(encoding="utf-8"))
+        valor = dados.get("pipeline_id")
+        return str(valor) if valor else None
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def atualizar_record_sidecar(artefato: str | Path, **campos: Any) -> bool:
+    """
+    Atualiza o record sidecar do artefato com status e campos de etapa.
+
+    Devolve False quando não existe record (nada a fazer). Best-effort: uma
+    falha aqui não pode derrubar o processamento do incidente, porque o
+    artefato principal já foi gravado.
+    """
+    caminho = caminho_record(artefato)
+    if not caminho.exists():
+        return False
+    try:
+        record = carregar_json(caminho, PipelineRecord)
+        record = atualizar_pipeline_record(record, **campos)
+        salvar_json(caminho, record)
+        return True
+    except Exception:  # noqa: BLE001 - sidecar é auditoria, não caminho crítico
+        return False
+
+
 def salvar_json(caminho: str | Path, dados: dict | BaseModel) -> None:
     """
     Salva dados como JSON formatado, de forma ATÔMICA.

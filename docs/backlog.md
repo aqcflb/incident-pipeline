@@ -38,7 +38,7 @@ Cada item traz a evidência que o sustenta. Nada aqui é hipótese: os itens com
 ### B-01 · Handoff duplica tickets com múltiplas réplicas — **RESOLVIDO**
 **Evidência do bug (medida no cluster, antes do fix):** 3 réplicas do handoff
 no mesmo PVC receberam o mesmo incidente e fizeram **3 entregas** ao webhook,
-de 3 IPs distintos (pod-1, pod-2, pod-3). Três tickets no Jira.
+de 3 pods distintos (IPs de pod, efêmeros do cluster). Três tickets no Jira.
 
 **Correção:** lease por arquivo em `shared/src/agent_shared/leases.py`.
 `os.mkdir` é atômico no filesystem, então entre N réplicas exatamente uma cria o

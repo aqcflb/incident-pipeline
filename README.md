@@ -1,7 +1,7 @@
 # Incident Pipeline
 
 [![CI](https://github.com/iamcflb/incident-pipeline/actions/workflows/ci-cd.yaml/badge.svg)](https://github.com/iamcflb/incident-pipeline/actions/workflows/ci-cd.yaml)
-[![License](https://img.shields.io/badge/license-Proprietary-red.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Kubernetes](https://img.shields.io/badge/k8s-1.28+-blue.svg)](https://kubernetes.io/)
 

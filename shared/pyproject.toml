@@ -7,6 +7,9 @@ name = "agent-shared"
 version = "0.1.0"
 description = "Shared library for micro-agents"
 requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+# Você pode usar, modificar e distribuir sob Apache 2.0; veja LICENSE na raiz.
+license-files = []
 dependencies = [
     "pydantic>=2.5",
     "pydantic-settings>=2.1",

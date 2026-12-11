@@ -19,9 +19,10 @@ from agent_shared.schemas import (
     TriadorConfig,
 )
 from agent_shared.utils import (
-    atualizar_pipeline_record,
+    atualizar_record_sidecar,
     carregar_json,
     gerar_pipeline_id,
+    ler_pipeline_id,
     salvar_json,
     setup_logging,
 )
@@ -229,7 +230,10 @@ class TriadorAgent:
             pipeline_id = record.pipeline_id
         else:
             conteudo = entrada_path.read_text(encoding="utf-8")
-            pipeline_id = gerar_pipeline_id(conteudo)
+            # B-03: herda o id do record sidecar. Antes gerava um id NOVO a
+            # partir do conteúdo limpo, e o limpo_id nunca casava com o
+            # pipeline_id do record — a correlação entre etapas não fechava.
+            pipeline_id = ler_pipeline_id(entrada_path) or gerar_pipeline_id(conteudo)
 
         # Classifica domínio
         if self.modelo == "ml":
@@ -259,14 +263,15 @@ class TriadorAgent:
         saida_path = entrada_path.with_name(f"{entrada_path.stem}.classificacao.json")
         salvar_json(saida_path, classificacao)
 
-        # Atualiza record se existir
-        if entrada_path.suffix == ".json":
-            record = atualizar_pipeline_record(
-                record,
-                StatusProcessamento.CLASSIFIED,
-                classificacao=classificacao
-            )
-            salvar_json(entrada_path, record)
+        # Atualiza o record sidecar (B-03). Antes isto só rodava quando a
+        # entrada era .json — e o watcher sempre passa .txt, então o record
+        # ficava congelado em "redacted" para sempre. Pior: quando rodava,
+        # salvava em cima do próprio arquivo de entrada.
+        atualizar_record_sidecar(
+            entrada_path,
+            status=StatusProcessamento.CLASSIFIED,
+            classificacao=classificacao,
+        )
 
         return classificacao
 

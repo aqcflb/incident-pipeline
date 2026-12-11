@@ -23,7 +23,7 @@ from agent_shared.schemas import (
     StatusProcessamento,
 )
 from agent_shared.utils import (
-    atualizar_pipeline_record,
+    atualizar_record_sidecar,
     carregar_json,
     salvar_json,
     setup_logging,
@@ -421,13 +421,13 @@ class EspecialistaAgent:
         salvar_json(saida_path, analise)
 
         # Atualiza record se existir (e se ele realmente foi carregado)
-        if record is not None:
-            record = atualizar_pipeline_record(
-                record,
-                StatusProcessamento.ANALYZED,
-                analise=analise
-            )
-            salvar_json(entrada_path, record)
+        # B-03: atualiza o record sidecar. Antes isto salvava em cima do
+        # próprio arquivo de entrada, e só rodava para *.record.json.
+        atualizar_record_sidecar(
+            entrada_path,
+            status=StatusProcessamento.ANALYZED,
+            analise=analise,
+        )
 
         return analise
 

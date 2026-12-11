@@ -93,7 +93,7 @@ class TestSemLease:
 
         chamadas = []
         v = Varredura("x", tmp_path, "*.txt", chamadas.append,
-                      EstadoProcessados(tmp_path / "s.json"))
+                      EstadoProcessados(tmp_path / "s.json"), settle_segundos=0)
         (tmp_path / "a.txt").write_text("1")
         assert v.executar() == 1
         assert len(chamadas) == 1
@@ -130,9 +130,9 @@ class TestDuasReplicasNoMesmoArquivo:
         # Duas réplicas: cada uma tem seu próprio arquivo de estado (é o que
         # acontece de fato, porque o nome do estado é por pod).
         a = Varredura("h", dados, "*.classificacao.json", self._processar(chamadas),
-                      EstadoProcessados(tmp_path / "state-a.json"))
+                      EstadoProcessados(tmp_path / "state-a.json"), settle_segundos=0)
         b = Varredura("h", dados, "*.classificacao.json", self._processar(chamadas),
-                      EstadoProcessados(tmp_path / "state-b.json"))
+                      EstadoProcessados(tmp_path / "state-b.json"), settle_segundos=0)
         a.executar()
         b.executar()
 
@@ -161,10 +161,10 @@ class TestDuasReplicasNoMesmoArquivo:
         chamadas: list[str] = []
         a = Varredura("h", dados, "*.classificacao.json", self._processar(chamadas),
                       EstadoProcessados(estado_compartilhado),
-                      leases=RegistroLeases(leases_dir, ttl=600))
+                      leases=RegistroLeases(leases_dir, ttl=600), settle_segundos=0)
         b = Varredura("h", dados, "*.classificacao.json", self._processar(chamadas),
                       EstadoProcessados(estado_compartilhado),
-                      leases=RegistroLeases(leases_dir, ttl=600))
+                      leases=RegistroLeases(leases_dir, ttl=600), settle_segundos=0)
 
         a.executar()
         b.executar()
@@ -191,10 +191,10 @@ class TestDuasReplicasNoMesmoArquivo:
         chamadas: list[str] = []
         a = Varredura("h", dados, "*.classificacao.json", self._processar(chamadas),
                       EstadoProcessados(tmp_path / "state-a.json"),
-                      leases=RegistroLeases(leases_dir, ttl=600))
+                      leases=RegistroLeases(leases_dir, ttl=600), settle_segundos=0)
         b = Varredura("h", dados, "*.classificacao.json", self._processar(chamadas),
                       EstadoProcessados(tmp_path / "state-b.json"),
-                      leases=RegistroLeases(leases_dir, ttl=600))
+                      leases=RegistroLeases(leases_dir, ttl=600), settle_segundos=0)
         a.executar()
         b.executar()
         assert len(chamadas) == 2  # estado por pod = duplicata sequencial
@@ -219,12 +219,12 @@ class TestDuasReplicasNoMesmoArquivo:
             b = Varredura("h", dados, "*.classificacao.json",
                           lambda q: chamadas.append("B"),
                           EstadoProcessados(tmp_path / "state-b.json"),
-                          leases=RegistroLeases(leases_dir, ttl=600))
+                          leases=RegistroLeases(leases_dir, ttl=600), settle_segundos=0)
             b.executar()
 
         a = Varredura("h", dados, "*.classificacao.json", processar_de_a,
                       EstadoProcessados(tmp_path / "state-a.json"),
-                      leases=RegistroLeases(leases_dir, ttl=600))
+                      leases=RegistroLeases(leases_dir, ttl=600), settle_segundos=0)
         a.executar()
 
         assert chamadas == ["A"], f"B processou em paralelo: {chamadas}"
