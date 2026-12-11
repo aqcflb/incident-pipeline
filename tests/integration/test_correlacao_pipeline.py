@@ -41,3 +41,43 @@ class TestCorrelacaoPontaAPonta:
         )
         assert record["status"] == "classified"
         assert record["classificacao"] is not None
+
+    def test_record_existe_antes_do_txt_limpo(self, tmp_path):
+        """
+        O consumidor (triador) herda o pipeline_id chamando ler_pipeline_id()
+        no instante em que vê o .txt. Se o record só fosse gravado depois, ele
+        encontraria ausente e geraria id novo — foi o bug medido no cluster.
+
+        Aqui observamos a ordem: no momento em que o .txt aparece, o record já
+        tem de estar no disco.
+        """
+        import os
+        from unittest.mock import patch
+
+        from redator.main import RedatorAgent
+        from agent_shared.schemas import AgenteRole, RedatorConfig
+        from agent_shared.utils import caminho_record
+
+        bruto = tmp_path / "bruto_ordem.txt"
+        bruto.write_text("ERROR senha=x DAG failed")
+        limpo = tmp_path / "bruto_ordem_limpo.txt"
+
+        visto: dict[str, bool] = {}
+        os_replace_real = os.replace
+
+        def replace_espiao(src, dst):
+            # Dispara exatamente quando o .txt é publicado.
+            if str(dst).endswith(".txt"):
+                visto["record_existe"] = caminho_record(dst).exists()
+            return os_replace_real(src, dst)
+
+        with patch("redator.main.os.replace", side_effect=replace_espiao):
+            RedatorAgent(
+                RedatorConfig(
+                    role=AgenteRole.REDATOR, input_path=str(bruto), output_path=str(limpo)
+                )
+            ).processar(bruto, limpo)
+
+        assert visto.get("record_existe") is True, (
+            "o .txt foi publicado antes do record; o triador geraria um id novo"
+        )

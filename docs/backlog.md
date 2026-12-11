@@ -64,47 +64,49 @@ réplica que subiu antes não via a chave que a outra gravou, e reprocessava.
 **Aceite cumprido:** dois pods do handoff, mesma classificação, exatamente um
 `*.handoff.json` e uma chamada ao canal.
 
-### B-02 · `salvar_json` não é atômico → leitor pode ler JSON truncado
-**Evidência:** `shared/src/agent_shared/utils.py` — `open(caminho, "w")`
-seguido de `json.dump`. O watcher seguinte faz `glob` no mesmo diretório e abre
-o arquivo enquanto a escrita acontece. Reproduzido: 200 leituras concorrentes a
-20 escritas produziram **23 `JSONDecodeError`**.
+### B-02 · `salvar_json` não é atômico → leitor pode ler JSON truncado — **RESOLVIDO**
+**Evidência:** 200 leituras concorrentes a 20 escritas produziam **23
+`JSONDecodeError`**. `salvar_json` fazia `open(w)` direto no destino.
 
-**Impacto:** o especialista/handoff pode engolir uma classificação válida
-(o `except` do filtro só loga `warning` e tenta de novo depois), aparecendo
-como "incidente que nunca foi analisado".
+**Correção (duas partes):**
+1. `salvar_json` e o `.txt` do Redator gravam em tmp e publicam com
+   `os.replace`, que é atômico no mesmo filesystem. Medido depois: **0**
+   truncamentos, nenhum tmp órfão.
+2. **Settle**: a varredura só processa arquivo cujo tamanho/mtime parou de
+   mudar por 1s (`SETTLE_SEGUNDOS_DEFAULT`). Sem isso, um log de 2 MB podia
+   ser visto com 300 KB, ter o hash congelado no meio da escrita e ser
+   classificado pela metade — e o prefixo podia ainda conter segredo.
 
-**Correção:** escrever em `arquivo.tmp` no mesmo diretório + `os.replace`
-(atômico). O `state.py` já faz exatamente isso — é só aplicar o mesmo padrão.
+**Aceite cumprido:** teste com escritor e leitor concorrentes sem erro; teste
+de arquivo crescendo entre varreduras não processa. Desligando o settle, 5
+testes falham, incluindo `processou arquivo em escrita`.
 
-**Aceite:** teste de concorrência (escritor + leitor em threads) sem nenhum
-`JSONDecodeError`; nenhum `.tmp` órfão ao final.
+**Custo:** +1s de latência por arquivo. Irrelevante para um pipeline que já
+faz polling de 2s.
 
-### B-03 · `record.json` para em `redacted` e a correlação por `pipeline_id` não liga
-**Evidência:** no `make e2e`, o `bruto_001_limpo.record.json` termina com
-`status: "redacted"`, `classificacao: null`, `analise: null`, `handoff: null`.
-Causa: o triador é alimentado com `bruto_001_limpo.txt` (não `.record.json`),
-então seu bloco `if entrada_path.suffix == ".json"` nunca roda e ele não
-atualiza o record. O especialista e o handoff também nunca acham o record.
-
-Além disso o id não fecha:
+### B-03 · `record.json` para em `redacted` e a correlação por `pipeline_id` não liga — **RESOLVIDO**
+**Evidência:** no e2e o record terminava `"status": "redacted"` com
+`classificacao`, `analise` e `handoff` todos `null`, e os ids não fechavam:
 ```
-record.pipeline_id      : pipe-...51971-0ae5026c64fd-0001
-classificacao.limpo_id  : pipe-...52661-1542d8ba5d59-0001   # diferente
+record.pipeline_id     : pipe-...51971-0ae5026c64fd-0001
+classificacao.limpo_id : pipe-...52661-1542d8ba5d59-0001
 ```
-O triador chama `gerar_pipeline_id(conteudo)` de novo em vez de propagar o id
-que recebeu.
 
-**Consequência:** `PipelineRecord` — o objeto desenhado para rastrear o
-incidente ponta a ponta — não funciona. É a razão de o "histórico" prometido
-não existir nem em disco.
+**Causa:** o triador gerava um id novo a partir do conteúdo limpo; e a
+atualização do record só rodava para entradas `.json`, enquanto o watcher
+sempre passa `.txt`. Pior: quando rodava, fazia `salvar_json(entrada_path,
+record)` — gravaria JSON em cima do `.txt` se o caminho batesse.
 
-**Correção:** watcher do triador consome o `*.record.json` (o `processar` já
-tem o caminho para `.json`), ou o redator passa a gravar o id num sidecar lido
-pelo triador. Decidir qual, e propagar o id em vez de recriar.
+**Correção:**
+- `caminho_record()` mapeia qualquer artefato da cadeia para o mesmo sidecar
+  `.record.json` (bruto, limpo, classificação, análise, handoff) — nenhuma
+  etapa precisa receber caminho extra;
+- o triador **herda** o id via `ler_pipeline_id()`;
+- `atualizar_record_sidecar()` avança o status sem tocar no arquivo de entrada.
 
-**Aceite:** depois de um incidente, `record.status == "handoff_sent"` e o
-`pipeline_id` idêntico em record, classificação, análise e handoff.
+**Aceite cumprido:** record, classificação e análise com o **mesmo**
+`pipeline_id`; record termina em `handoff_sent` com `handoff_resultados`
+preenchido. Verificado local e no cluster.
 
 ### B-04 · `UnboundLocalError` no especialista quando o input é `*.record.json` não-válido
 **Evidência reproduzida:**

@@ -119,19 +119,6 @@ class RedatorAgent:
         # Combina redacoes
         todas_redacoes = redacoes_regex + redacoes_trufflehog
 
-        # Grava arquivo limpo. O diretório pode não existir: em k8s o mountPath
-        # /data esconde o /data/out criado no Dockerfile.
-        try:
-            saida_path.parent.mkdir(parents=True, exist_ok=True)
-            # Atômico: o triador faz glob no mesmo diretório e não pode ler
-            # um texto pela metade (o nome final só aparece no os.replace).
-            tmp_saida = saida_path.with_name(f".{saida_path.name}.tmp")
-            tmp_saida.write_text(conteudo_limpo, encoding="utf-8")
-            os.replace(tmp_saida, saida_path)
-        except Exception as e:
-            logger.error(f"Erro ao gravar {saida_path}: {e}")
-            raise
-
         # Cria output
         limpo_output = LimpoOutput(
             conteudo=conteudo_limpo,
@@ -145,9 +132,24 @@ class RedatorAgent:
             limpo=limpo_output
         )
 
-        # Salva record para auditoria/handoff
-        record_path = saida_path.with_suffix(".record.json")
+        # ORDEM IMPORTA: o record é gravado ANTES do .txt limpo.
+        # O triador, ao ver o .txt, chama ler_pipeline_id() para herdar o id
+        # (B-03). Se o record só aparecesse depois, ele encontraria o arquivo
+        # ausente e geraria um id novo — que é exatamente o bug que acontecia
+        # no cluster. Gravar o record primeiro torna a publicação atômica do
+        # ponto de vista de quem consome.
+        saida_path.parent.mkdir(parents=True, exist_ok=True)
+        record_path = saida_path.with_name(f"{saida_path.stem}.record.json")
         salvar_json(record_path, record)
+
+        # Grava o arquivo limpo por último, de forma atômica.
+        try:
+            tmp_saida = saida_path.with_name(f".{saida_path.name}.tmp")
+            tmp_saida.write_text(conteudo_limpo, encoding="utf-8")
+            os.replace(tmp_saida, saida_path)
+        except Exception as e:
+            logger.error(f"Erro ao gravar {saida_path}: {e}")
+            raise
 
         logger.info(f"Redação concluída: {len(todas_redacoes)} ocorrências redatadas")
         logger.info(f"Record salvo em: {record_path}")

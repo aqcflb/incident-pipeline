@@ -151,7 +151,7 @@ class TriadorAgent:
         """Classifica usando keyword matching."""
         texto_lower = texto.lower()
         scores: dict[Dominio, int] = {}
-        tags_encontradas = []
+        tags_encontradas: list[str] = []
 
         for dominio, palavras in PALAVRAS_CHAVE_DOMINIO.items():
             score = 0
@@ -160,6 +160,10 @@ class TriadorAgent:
                     score += 1
                     tags_encontradas.append(palavra)
             scores[dominio] = score
+
+        # dict.fromkeys preserva a ordem e remove as repetidas: "scheduler"
+        # está em duas listas e aparecia duas vezes nas tags.
+        tags_encontradas = list(dict.fromkeys(tags_encontradas))
 
         if not scores or max(scores.values()) == 0:
             return Dominio.UNKNOWN, 0.0, []

@@ -7,6 +7,8 @@
 
 > **Pipeline de processamento de incidentes técnicos** — Ingest → Sanitização → Classificação → Análise de Causa Raiz → Handoff (Jira/Slack/Email)
 
+**Documentação:** [Guia de uso](docs/guia-de-uso.md) · [ADRs](docs/adr/) · [Backlog](docs/backlog.md) · [Contribuir](CONTRIBUTING.md) · [Segurança](SECURITY.md)
+
 ---
 
 ## 🎯 Visão Geral
@@ -169,26 +171,22 @@ kubectl exec -n agent-system deploy/agent-redator -c redator -- ls -la /data/out
 `-c redator` funciona, mas o container tem o nome do agente no manifesto;
 `kubectl exec` sem `-c` só escolhe automaticamente quando há um único container.
 
-### Testar com Seus Logs
+### Usar de verdade
+
+O README cobre instalação e deploy. Para o **uso no dia a dia** — enviar um log,
+acompanhar, ler os artefatos JSON, configurar o canal, reprocessar e
+troubleshooting — veja **[docs/guia-de-uso.md](docs/guia-de-uso.md)**.
+
+Resumo do caminho mais curto:
 
 ```bash
-# Envie seu log bruto
-kubectl exec -n agent-system deploy/agent-redator -- bash -c '
-  cat > /data/in/bruto_meu_log.txt << "EOF"
-  SEU LOG AQUI
-  senha=minhasenha123 token=abcxyz
-  ERROR DAG failed...
-  EOF
-'
+make run-pipeline    # pipeline completo local, sem cluster
 
-# Aguarde ~15s e veja resultado
-sleep 15
-kubectl exec -n agent-system deploy/agent-redator -- cat /data/out/bruto_meu_log_limpo.txt
-kubectl exec -n agent-system deploy/agent-redator -- cat /data/out/bruto_meu_log_limpo.classificacao.json
-kubectl exec -n agent-system deploy/agent-redator -- cat /data/out/bruto_meu_log_limpo.classificacao.analise.json
+# ou, no cluster:
+kubectl -n agent-system exec deploy/agent-redator -c redator -- \
+  bash -c 'cat > /data/in/bruto_001.txt' <<< "ERROR - senha=x DAG failed"
+kubectl -n agent-system exec deploy/agent-redator -c redator -- ls -la /data/out
 ```
-
----
 
 ## 📦 Estrutura do Projeto
 
@@ -364,45 +362,70 @@ stringData:
 
 ## 📊 Observabilidade
 
-### Métricas (Prometheus)
+### O que existe hoje: `/health`
 
-```promql
-# Throughput por agente
-rate(agent_pipeline_processed_total[5m])
+Cada watcher expõe um endpoint real, usado pelas probes do k8s:
 
-# Latência p50/p95/p99
-histogram_quantile(0.95, rate(agent_pipeline_duration_seconds_bucket[5m]))
+```bash
+kubectl -n agent-system port-forward deploy/agent-handoff 8080:8080 &
+curl -s localhost:8080/health
+```
 
-# Redator: redações por tipo
-rate(agent_redator_redactions_total[5m])
+```json
+{
+  "status": "ok",
+  "agent": "handoff",
+  "uptime_seconds": 412.3,
+  "processados_nesta_sessao": 7,
+  "falhas_nesta_sessao": 0,
+  "arquivos_conhecidos": 184,
+  "ultimo_processamento": "2026-12-11T01:10:43",
+  "em_espera_de_retry": 0
+}
+```
 
-# Triador: classificação por domínio
-sum by (dominio) (agent_triador_classifications_total)
+### Métricas Prometheus: não implementado
 
-# Handoff: taxa de sucesso por canal
-sum by (canal) (rate(agent_handoff_sent_total{status="success"}[5m])) 
-/ sum by (canal) (rate(agent_handoff_sent_total[5m]))
+Esta seção antes documentava queries como `agent_pipeline_processed_total` e
+`agent_redator_redactions_total`. **Nenhuma dessas métricas é emitida** — não
+há `prometheus_client` no projeto nem endpoint `/metrics`. Prometer métrica
+inexistente é pior do que não documentar.
+
+O que um exporter precisa expor, usando os contadores que já existem em
+`Varredura.stats()`:
+
+| Métrica proposta | Origem |
+|------------------|--------|
+| `agent_pipeline_processed_total{agent}` | `processados_nesta_sessao` |
+| `agent_pipeline_failures_total{agent}` | `falhas_nesta_sessao` |
+| `agent_pipeline_retry_pending{agent}` | `em_espera_de_retry` |
+| `agent_pipeline_known_files{agent}` | `arquivos_conhecidos` |
+
+Está no backlog (B-10). O `monitoring/prometheus.yml` do compose sobe o
+Prometheus, mas hoje não tem o que raspar.
+
+### Logs
+
+Os agentes logam JSON em stdout (uma linha por evento), o que é coletável por
+qualquer stack que leia stdout de container:
+
+```json
+{"timestamp": "2026-12-11 01:10:42", "level": "INFO", "agent": "triador", "message": "Classificação: airflow (confiança: 0.39, severidade: high, ambíguo: True)"}
+```
+
+```bash
+# Todos os erros do namespace
+kubectl -n agent-system logs -l app=agent-redator -c redator | grep '"level": "ERROR"'
+
+# Seguindo uma execução
+kubectl -n agent-system logs deploy/agent-handoff -c handoff -f
 ```
 
 ### Dashboards (Grafana)
 
-- **Agent Pipeline Overview**: throughput, latência, erros
-- **Redator**: redações por tipo (senha, token, JWT, AWS, DB)
-- **Triador**: distribuição de domínios, taxa de ambiguidade
-- **Especialista**: análises por minuto, uso de LLM
-- **Handoff**: sucesso/erro por canal (Jira, Slack, Email, Teams)
-
-### Logs (Loki)
-
-```logql
-# Todos os logs do pipeline
-{namespace="agent-system"} | json | level="ERROR"
-
-# Pipeline específico
-{pod=~"agent-redator-.*"} | json | pipeline_id="pipe-20240115..."
-```
-
----
+`monitoring/grafana/` tem provisioning e um dashboard de exemplo, mas ele lê
+das métricas acima — que ainda não existem. Serve como ponto de partida, não
+como painel em funcionamento.
 
 ## 🧪 Testes
 
@@ -553,25 +576,44 @@ print([r.path for r in app.routes])
 
 ## 📈 Roadmap
 
-### v1.1 (Próximo)
-- [ ] Streaming no Redator (logs >100MB)
-- [ ] Métricas customizadas Prometheus por agente
-- [ ] Integração Temporal.io para orquestração
-- [ ] Webhook receiver para ingest HTTP
+Estado real em 2026-12-11: Fase 1 em produção de baixa escala (microk8s),
+144 testes, CI verde. Detalhe priorizado em [docs/backlog.md](docs/backlog.md).
 
-### v1.2
-- [ ] KEDA scaler (Kafka/S3 events)
-- [ ] Multi-tenancy (namespace por time)
-- [ ] API Gateway unificado (FastAPI + Kong/Traefik)
-- [ ] Correlation IDs distribuídos (OpenTelemetry)
+### Feito (v0.1.0)
 
-### v2.0
-- [ ] ML triador (scikit-learn treinado)
-- [ ] LLM especialista obrigatório (GPT-4/Claude)
-- [ ] Geo-flow integration (correlação geoespacial)
-- [ ] ChatOps (Slack bot para queries)
+- [x] 4 micro-agentes com deploy independente (ADR 001)
+- [x] Coordenação por arquivos em PVC + polling (ADR 002, Fase 1)
+- [x] Idempotência persistente entre restarts
+- [x] **Lease entre réplicas** — sem ticket duplicado (B-01)
+- [x] **Settle** — não processa arquivo ainda em escrita (B-02)
+- [x] **Correlação de `pipeline_id`** entre as 4 etapas (B-03)
+- [x] `/health` real, usado por liveness/readiness
+- [x] Canal Google Chat
+- [x] CI/CD: teste, lint, typecheck, build de imagem
+- [x] Licença Apache 2.0
 
----
+### Próximo
+
+- [ ] **B-06**: renomear `ambíguo` → `ambiguo` com alias de compatibilidade
+- [ ] **B-10**: métricas Prometheus (exporter lendo `Varredura.stats()`)
+- [ ] **B-11**: calibrar a classificação (confiança e threshold) com um
+      conjunto rotulado; hoje um caso claramente Airflow sai 0.39
+- [ ] **B-12**: cobertura dos agentes de 48–56% para 80%
+
+### Depois
+
+- [ ] Fase 2: S3 (retenção) + Kafka (múltiplas réplicas por agente) — só
+      quando o PVC `ReadWriteOnce` ou a retenção doerem de verdade
+- [ ] HPA/KEDA (ADR 005)
+- [ ] SealedSecrets/Vault (ADR 004)
+- [ ] Ingest HTTP (webhook receiver) e streaming no Redator para logs >50 MB
+
+### Fora de escopo (descartado)
+
+- ~~Temporal.io~~: resolve orquestração que a coordenação por arquivos já
+  resolve; adicionaria dependência pesada sem problema concreto.
+- ~~API Gateway (Kong/Traefik)~~: não há API hoje.
+- ~~ChatOps~~: o canal de saída já entrega o necessário.
 
 ## 🤝 Contribuição
 
@@ -605,17 +647,6 @@ git commit -m "feat(redator): adiciona suporte a chave GPG"
 ## 📄 Licença
 
 **Proprietário** — Uso interno apenas. Não distribuir sem autorização.
-
----
-
-## 👥 Time
-
-| Papel | Responsável |
-|-------|-------------|
-| **Tech Lead** | @iamcflb |
-| **Arquiteto** | @iamcflb |
-| **DevOps** | @iamcflb |
-| **Backend** | @iamcflb |
 
 ---
 
