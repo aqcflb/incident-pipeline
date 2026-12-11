@@ -16,15 +16,68 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 
+def _escapar_label(valor: str) -> str:
+    return valor.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def renderizar_metricas_prometheus(
+    agent_name: str,
+    uptime_seconds: float,
+    stats: dict[str, Any] | None = None,
+) -> str:
+    """Renderiza métricas em formato de texto Prometheus (exposition 0.0.4)."""
+    dados = stats or {}
+    label = f'agent="{_escapar_label(agent_name)}"'
+    linhas = [
+        "# HELP agent_pipeline_processed_total Total de artefatos processados nesta sessao.",
+        "# TYPE agent_pipeline_processed_total counter",
+        f"agent_pipeline_processed_total{{{label}}} {int(dados.get('processados_nesta_sessao', 0))}",
+        "# HELP agent_pipeline_failures_total Total de falhas nesta sessao.",
+        "# TYPE agent_pipeline_failures_total counter",
+        f"agent_pipeline_failures_total{{{label}}} {int(dados.get('falhas_nesta_sessao', 0))}",
+        "# HELP agent_pipeline_retry_pending Arquivos atualmente aguardando retry.",
+        "# TYPE agent_pipeline_retry_pending gauge",
+        f"agent_pipeline_retry_pending{{{label}}} {int(dados.get('em_espera_de_retry', 0))}",
+        "# HELP agent_pipeline_known_files Total de arquivos conhecidos no estado persistente.",
+        "# TYPE agent_pipeline_known_files gauge",
+        f"agent_pipeline_known_files{{{label}}} {int(dados.get('arquivos_conhecidos', 0))}",
+        "# HELP agent_uptime_seconds Tempo de execucao do watcher em segundos.",
+        "# TYPE agent_uptime_seconds gauge",
+        f"agent_uptime_seconds{{{label}}} {round(uptime_seconds, 1)}",
+    ]
+    return "\n".join(linhas) + "\n"
+
+
 class _HealthHandler(BaseHTTPRequestHandler):
-    """Atende GET /health e GET /. Qualquer outra rota responde 404."""
+    """Atende GET /health, GET / e GET /metrics. Qualquer outra rota responde 404."""
 
     agent_name: str = "agent"
     iniciado_em: float = 0.0
     get_stats: Callable[[], dict[str, Any]] | None = None
 
     def do_GET(self) -> None:
-        if self.path.split("?")[0] not in ("/health", "/"):
+        rota = self.path.split("?")[0]
+        if rota == "/metrics":
+            stats: dict[str, Any] = {}
+            if self.get_stats is not None:
+                try:
+                    stats = self.get_stats()
+                except Exception:  # noqa: BLE001 - falha em stats não quebra scrape
+                    stats = {}
+            texto = renderizar_metricas_prometheus(
+                self.agent_name,
+                time.monotonic() - self.iniciado_em,
+                stats,
+            )
+            dados = texto.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+            self.send_header("Content-Length", str(len(dados)))
+            self.end_headers()
+            self.wfile.write(dados)
+            return
+
+        if rota not in ("/health", "/"):
             self._responder(404, {"status": "not_found", "path": self.path})
             return
 

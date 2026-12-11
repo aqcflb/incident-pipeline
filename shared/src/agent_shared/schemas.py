@@ -3,11 +3,16 @@ Shared Pydantic schemas for inter-agent communication.
 
 All agents use these models for input/output validation.
 """
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+
+def _agora_utc() -> datetime:
+    """Retorna timestamp UTC timezone-aware (substitui datetime.utcnow deprecado - B-07)."""
+    return datetime.now(UTC)
 
 
 class Dominio(str, Enum):
@@ -67,7 +72,7 @@ class BrutoInput(BaseModel):
         description="Log original NÃO redatado. Não persistir: use bruto_ref.",
     )
     fonte: str = Field(description="Origem: arquivo, stream, API, etc.")
-    timestamp_captura: datetime = Field(default_factory=datetime.utcnow)
+    timestamp_captura: datetime = Field(default_factory=_agora_utc)
     metadata: dict = Field(default_factory=dict)
 
 
@@ -75,20 +80,40 @@ class LimpoOutput(BaseModel):
     """Saída do Redator: conteúdo sanitizado."""
     conteudo: str
     redacoes_aplicadas: list[str] = Field(default_factory=list)
-    timestamp_redacao: datetime = Field(default_factory=datetime.utcnow)
+    timestamp_redacao: datetime = Field(default_factory=_agora_utc)
     agente: Literal[AgenteRole.REDATOR] = AgenteRole.REDATOR
 
 
 class ClassificacaoOutput(BaseModel):
-    """Saída do Triador: classificação de domínio."""
+    """Saída do Triador: classificação de domínio.
+
+    Compatibilidade B-06: aceita tanto `ambiguo` (ASCII) quanto `ambíguo`
+    (legado acentuado) na construção/desserialização e expõe a propriedade
+    `ambiguo` em Python sem quebrar artefatos existentes no PVC.
+    """
+    model_config = ConfigDict(populate_by_name=True)
+
     dominio: Dominio
     confianca: float = Field(ge=0.0, le=1.0, description="0.0 a 1.0")
     severidade: Severidade = Severidade.MEDIUM
     tags: list[str] = Field(default_factory=list)
-    ambíguo: bool = Field(default=False, description="Requer especialista?")
-    timestamp_classificacao: datetime = Field(default_factory=datetime.utcnow)
+    ambíguo: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("ambíguo", "ambiguo"),
+        description="Requer especialista?",
+    )
+    timestamp_classificacao: datetime = Field(default_factory=_agora_utc)
     agente: Literal[AgenteRole.TRIADOR] = AgenteRole.TRIADOR
     limpo_id: str | None = Field(None, description="ID do limpo.txt processado")
+
+    @property
+    def ambiguo(self) -> bool:
+        """Alias ASCII para o campo legado `ambíguo` (B-06)."""
+        return self.ambíguo
+
+    @ambiguo.setter
+    def ambiguo(self, valor: bool) -> None:
+        self.ambíguo = valor
 
 
 class AnaliseEspecialistaOutput(BaseModel):
@@ -98,7 +123,7 @@ class AnaliseEspecialistaOutput(BaseModel):
     acoes_imediatas: list[str] = Field(default_factory=list)
     acoes_preventivas: list[str] = Field(default_factory=list)
     referencias: list[str] = Field(default_factory=list, description="Links docs, runbooks")
-    timestamp_analise: datetime = Field(default_factory=datetime.utcnow)
+    timestamp_analise: datetime = Field(default_factory=_agora_utc)
     agente: Literal[AgenteRole.ESPECIALISTA] = AgenteRole.ESPECIALISTA
     classificacao_id: str | None = None
 
@@ -115,7 +140,7 @@ class HandoffPayload(BaseModel):
     referencias: list[str] = Field(default_factory=list)
     labels: list[str] = Field(default_factory=list)
     assignees: list[str] = Field(default_factory=list)
-    timestamp_handoff: datetime = Field(default_factory=datetime.utcnow)
+    timestamp_handoff: datetime = Field(default_factory=_agora_utc)
     agente: Literal[AgenteRole.HANDOFF] = AgenteRole.HANDOFF
     classificacao_id: str | None = None
     analise_id: str | None = None
@@ -134,8 +159,8 @@ class PipelineRecord(BaseModel):
     status: StatusProcessamento = StatusProcessamento.PENDING
     erro: str | None = None
     metadata: dict = Field(default_factory=dict)
-    criado_em: datetime = Field(default_factory=datetime.utcnow)
-    atualizado_em: datetime = Field(default_factory=datetime.utcnow)
+    criado_em: datetime = Field(default_factory=_agora_utc)
+    atualizado_em: datetime = Field(default_factory=_agora_utc)
 
 
 # ===================== Config Models =====================
