@@ -111,7 +111,7 @@ cd incident-pipeline
 make install
 
 # 2. Rode testes
-make test          # 67 testes unitários
+make test          # testes unitários e integração
 make lint          # Ruff
 make typecheck     # MyPy
 
@@ -646,7 +646,7 @@ git commit -m "feat(redator): adiciona suporte a chave GPG"
 
 ## 📄 Licença
 
-**Proprietário** — Uso interno apenas. Não distribuir sem autorização.
+Licenciado sob a **Apache License 2.0** — veja [LICENSE](LICENSE).
 
 ---
 

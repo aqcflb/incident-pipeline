@@ -24,6 +24,7 @@ from agent_shared.schemas import (
 )
 from agent_shared.utils import (
     atualizar_record_sidecar,
+    caminho_record,
     carregar_json,
     salvar_json,
     setup_logging,
@@ -393,10 +394,22 @@ class EspecialistaAgent:
                 conteudo = record.limpo.conteudo if record.limpo else (record.bruto.conteudo or "")
                 pipeline_id = record.pipeline_id
             else:
-                # Carrega como ClassificacaoOutput direto
+                # Carrega como ClassificacaoOutput direto (caminho dos watchers).
+                # Recupera o conteúdo sanitizado do .record.json sidecar para que
+                # a análise (mock ou LLM) realmente enxergue o log do incidente.
                 classificacao = carregar_json(entrada_path, ClassificacaoOutput)
-                conteudo = ""  # Não tem conteúdo original
+                conteudo = ""
                 pipeline_id = classificacao.limpo_id
+                sidecar_path = caminho_record(entrada_path)
+                if sidecar_path.exists():
+                    try:
+                        sidecar_record = carregar_json(sidecar_path, PipelineRecord)
+                        if sidecar_record.limpo:
+                            conteudo = sidecar_record.limpo.conteudo
+                        if not pipeline_id:
+                            pipeline_id = sidecar_record.pipeline_id
+                    except Exception:
+                        pass
         else:
             raise ValueError("Arquivo deve ser .json (classificação ou record)")
 

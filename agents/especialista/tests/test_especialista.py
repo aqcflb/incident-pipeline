@@ -262,6 +262,42 @@ class TestEspecialistaAgent:
             assert updated["status"] == "analyzed"
             assert updated["analise"] is not None
 
+    def test_processar_classificacao_recupera_conteudo_do_record_sidecar(self, agent):
+        """
+        Regressão: watchers passam *.classificacao.json (não o .record.json).
+        Sem ler o sidecar, `conteudo` ficava vazio e a análise ignorava o log.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            record_path = base / "incidente_limpo.record.json"
+            classif_path = base / "incidente_limpo.classificacao.json"
+
+            record = PipelineRecord(
+                pipeline_id="pipe-sidecar-1",
+                bruto=BrutoInput(conteudo=None, fonte="bruto.txt"),
+                limpo=LimpoOutput(
+                    conteudo="ERROR: XCom muito grande causou memory error na task",
+                    redacoes_aplicadas=[],
+                ),
+                status=StatusProcessamento.CLASSIFIED,
+            )
+            salvar_json(record_path, record)
+
+            classificacao = ClassificacaoOutput(
+                dominio=Dominio.AIRFLOW,
+                confianca=0.4,
+                severidade=Severidade.HIGH,
+                ambíguo=True,
+                tags=["xcom"],
+                limpo_id="pipe-sidecar-1",
+            )
+            salvar_json(classif_path, classificacao)
+
+            resultado = agent.processar(classif_path)
+
+            # Causa específica de XCom só é selecionada se `conteudo` foi carregado.
+            assert "xcom" in resultado.causa_raiz.lower()
+
 
 class TestRunEspecialista:
     """Testes de integração."""
