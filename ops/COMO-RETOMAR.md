@@ -1,0 +1,106 @@
+# Como retomar depois do desligamento
+
+Estado em 2026-12-11: cluster no ar, 4 pods Running, handoff em backoff esperando
+o webhook do Google Chat. A máquina foi desligada a pedido do usuário.
+
+Memória completa da sessão:
+
+```bash
+python3 ~/.ori/global/features/memoria-sessao/memoria_sessao.py usar incident-pipeline
+```
+
+---
+
+## 1. Religar os serviços
+
+```bash
+# microk8s é snap: sobe sozinho no boot. Confirme:
+microk8s status --wait-ready
+microk8s kubectl get nodes
+microk8s kubectl -n agent-system get pods
+```
+
+Esperado: nó `zoio` Ready e 4 pods `1/1 Running`
+(`agent-redator`, `agent-triador`, `agent-especialista`, `agent-handoff`).
+
+### Se algum pod ficar em `ErrImagePull` / `ImagePullBackOff`
+
+O registry local é um container Docker chamado `incident-registry`
+(`localhost:5000`). Ele sobe junto com o Docker se o Docker subir no boot:
+
+```bash
+docker ps --filter name=incident-registry
+# se estiver parado:
+docker start incident-registry
+# e force o pull de novo:
+microk8s kubectl -n agent-system rollout restart deploy
+```
+
+Se o registry foi perdido (disco limpo), republique as imagens:
+
+```bash
+make docker-build
+for a in redator triador especialista handoff; do
+  docker tag agent-$a:dev localhost:5000/agent-$a:dev
+  docker push localhost:5000/agent-$a:dev
+done
+microk8s kubectl -n agent-system rollout restart deploy
+```
+
+> O pod só puxa imagem nova quando o rollout reinicia. `imagePullPolicy` é
+> `Always` em dev, mas o pull acontece na criação do pod.
+
+## 2. Desbloquear a entrega (o único item pendente)
+
+O handoff está em backoff **de propósito**: nenhum canal entregou, então ele não
+marca o incidente como processado e retenta.
+
+```bash
+# 1. Descubra o nome real do secret (tem sufixo do kustomize)
+SECRET=$(microk8s kubectl -n agent-system get deploy agent-handoff \
+  -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="GOOGLE_CHAT_WEBHOOK_URL")].valueFrom.secretKeyRef.name}')
+
+# 2. Aplique a URL (crie o webhook em Apps e integrações -> Webhooks na sala)
+microk8s kubectl -n agent-system patch secret "$SECRET" \
+  -p "{\"data\":{\"google-chat-webhook-url\":\"$(printf '%s' 'COLE_A_URL_AQUI' | base64 -w0)\"}}"
+
+# 3. Reinicie para carregar a env
+microk8s kubectl -n agent-system rollout restart deploy/agent-handoff
+```
+
+Os incidentes que estavam em backoff são entregues automaticamente.
+
+> **Cuidado:** `kubectl apply -k k8s/overlays/dev` regenera esse secret com
+> valor **vazio** e apaga o webhook. Depois de qualquer `apply`, reaplique a URL.
+
+## 3. Verificar que está tudo bem
+
+```bash
+cd /home/cflb/workz/iamcflb/ideias-perigosas/incident-pipeline
+make test-fast      # 145 testes, ~8s
+make lint && make typecheck
+make e2e            # 4 watchers em paralelo, exige entrega real
+
+# Pipeline de verdade no cluster
+microk8s kubectl -n agent-system exec deploy/agent-redator -c redator -- \
+  bash -c 'cat > /data/in/bruto_retomada.txt' <<'EOF'
+ERROR - senha=x token=y
+DAG etl_clientes task load failed
+Scheduler heartbeat missed
+EOF
+```
+
+Depois de ~10s, `/data/out/` deve ter os 5 artefatos e o webhook deve ter
+recebido a mensagem.
+
+## 4. Pendências (não bloqueiam uso)
+
+Detalhe em [backlog.md](backlog.md):
+
+- **B-06** renomear `ambíguo` → `ambiguo` (mudança de contrato)
+- **B-10** métricas Prometheus (hoje só `/health`)
+- **B-11** calibrar classificação (caso Airflow claro sai 0.39)
+- **B-12** cobertura dos agentes 48–56% → 80%
+- **Tag `v0.1.0`** existe só localmente. Publicá-la dispara `deploy-prod`
+  (2–3 réplicas). Com o lease isso é seguro, mas com o secret vazio o prod
+  ficaria em backoff.

@@ -7,7 +7,7 @@
 
 > **Pipeline de processamento de incidentes técnicos** — Ingest → Sanitização → Classificação → Análise de Causa Raiz → Handoff (Jira/Slack/Email)
 
-**Documentação:** [Guia de uso](docs/guia-de-uso.md) · [ADRs](docs/adr/) · [Backlog](docs/backlog.md) · [Contribuir](CONTRIBUTING.md) · [Segurança](SECURITY.md)
+**Documentação:** [Guia de uso](docs/guia-de-uso.md) · [ADRs](docs/adr/) · [Backlog](docs/backlog.md) · [Contribuir](CONTRIBUTING.md) · [Segurança](SECURITY.md) · [Retomar ambiente](ops/COMO-RETOMAR.md)
 
 ---
 
