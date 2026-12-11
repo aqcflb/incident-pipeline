@@ -18,19 +18,27 @@ spec:
         component: especialista
     spec:
       serviceAccountName: agent-especialista
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
+        runAsGroup: 1000
         fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: especialista
           image: agent-especialista:dev
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: LOG_LEVEL
-              value: "DEBUG"
-            - name: INPUT_PATH
-              value: "/data/in"
+              value: "INFO"
             - name: OUTPUT_PATH
               value: "/data/out"
             - name: USAR_LLM
@@ -80,9 +88,18 @@ spec:
               cpu: "500m"
               memory: "1Gi"
           volumeMounts:
+            # Não monta /data/in: enxerga apenas artefatos já sanitizados.
             - name: data
-              mountPath: /data
+              mountPath: /data/out
+              subPath: out
+            - name: data
+              mountPath: /data/.state
+              subPath: .state
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: agent-data-pvc
+        - name: tmp
+          emptyDir: {}

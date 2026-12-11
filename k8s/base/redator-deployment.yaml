@@ -18,17 +18,27 @@ spec:
         component: redator
     spec:
       serviceAccountName: agent-redator
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
+        runAsGroup: 1000
         fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: redator
           image: agent-redator:dev
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           env:
             - name: LOG_LEVEL
-              value: "DEBUG"
+              value: "INFO"
             - name: INPUT_PATH
               value: "/data/in"
             - name: OUTPUT_PATH
@@ -76,9 +86,21 @@ spec:
               cpu: "200m"
               memory: "256Mi"
           volumeMounts:
+            # Apenas o redator monta /data/in (logs brutos com segredos).
             - name: data
-              mountPath: /data
+              mountPath: /data/in
+              subPath: in
+            - name: data
+              mountPath: /data/out
+              subPath: out
+            - name: data
+              mountPath: /data/.state
+              subPath: .state
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: agent-data-pvc
+        - name: tmp
+          emptyDir: {}

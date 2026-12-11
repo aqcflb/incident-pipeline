@@ -7,6 +7,7 @@ resources:
   - namespace.yaml
   - pvc.yaml
   - rbac.yaml
+  - networkpolicy.yaml
   - redator-deployment.yaml
   - triador-deployment.yaml
   - especialista-deployment.yaml
