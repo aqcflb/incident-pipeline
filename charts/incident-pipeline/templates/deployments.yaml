@@ -1,0 +1,409 @@
+{{- $pvc := include "incident-pipeline.pvcName" . -}}
+{{- $secret := .Values.existingSecret -}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-redator
+  labels:
+    {{- include "incident-pipeline.labels" . | nindent 4 }}
+    app: agent-redator
+    component: redator
+spec:
+  replicas: {{ .Values.agents.redator.replicas }}
+  selector:
+    matchLabels:
+      app: agent-redator
+  template:
+    metadata:
+      labels:
+        {{- include "incident-pipeline.labels" . | nindent 8 }}
+        app: agent-redator
+        component: redator
+    spec:
+      serviceAccountName: agent-redator
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.security.podSecurityContext | nindent 8 }}
+      containers:
+        - name: redator
+          image: {{ printf "%s/agent-redator:%s" .Values.image.registry .Values.image.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.security.containerSecurityContext | nindent 12 }}
+          env:
+            - name: LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+            - name: INPUT_PATH
+              value: "/data/in"
+            - name: OUTPUT_PATH
+              value: "/data/out"
+            - name: STATE_PATH
+              value: "/data/.state"
+            - name: HEALTH_PORT
+              value: "8080"
+            {{- if .Values.customConfig.redactionPatternsConfigMap }}
+            - name: PADROES_CUSTOMIZADOS_PATH
+              value: "/etc/incident-pipeline/redaction/patterns.txt"
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.agents.redator.resources | nindent 12 }}
+          volumeMounts:
+            # Apenas o redator acessa /data/in (logs brutos com segredos).
+            - name: data
+              mountPath: /data/in
+              subPath: in
+            - name: data
+              mountPath: /data/out
+              subPath: out
+            - name: data
+              mountPath: /data/.state
+              subPath: .state
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.customConfig.redactionPatternsConfigMap }}
+            - name: custom-redaction
+              mountPath: /etc/incident-pipeline/redaction
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $pvc }}
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.customConfig.redactionPatternsConfigMap }}
+        - name: custom-redaction
+          configMap:
+            name: {{ .Values.customConfig.redactionPatternsConfigMap }}
+        {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-triador
+  labels:
+    {{- include "incident-pipeline.labels" . | nindent 4 }}
+    app: agent-triador
+    component: triador
+spec:
+  replicas: {{ .Values.agents.triador.replicas }}
+  selector:
+    matchLabels:
+      app: agent-triador
+  template:
+    metadata:
+      labels:
+        {{- include "incident-pipeline.labels" . | nindent 8 }}
+        app: agent-triador
+        component: triador
+    spec:
+      serviceAccountName: agent-triador
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.security.podSecurityContext | nindent 8 }}
+      containers:
+        - name: triador
+          image: {{ printf "%s/agent-triador:%s" .Values.image.registry .Values.image.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.security.containerSecurityContext | nindent 12 }}
+          env:
+            - name: LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+            - name: OUTPUT_PATH
+              value: "/data/out"
+            - name: STATE_PATH
+              value: "/data/.state"
+            - name: HEALTH_PORT
+              value: "8080"
+            - name: MODELO_CLASSIFICACAO
+              value: {{ .Values.agents.triador.modeloClassificacao | quote }}
+            - name: THRESHOLD_CONFIANCA
+              value: {{ .Values.agents.triador.thresholdConfianca | quote }}
+            {{- if .Values.customConfig.triadorKeywordsConfigMap }}
+            - name: PALAVRAS_CHAVE_PATH
+              value: "/etc/incident-pipeline/keywords/keywords.json"
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.agents.triador.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data/out
+              subPath: out
+            - name: data
+              mountPath: /data/.state
+              subPath: .state
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.customConfig.triadorKeywordsConfigMap }}
+            - name: custom-keywords
+              mountPath: /etc/incident-pipeline/keywords
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $pvc }}
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.customConfig.triadorKeywordsConfigMap }}
+        - name: custom-keywords
+          configMap:
+            name: {{ .Values.customConfig.triadorKeywordsConfigMap }}
+        {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-especialista
+  labels:
+    {{- include "incident-pipeline.labels" . | nindent 4 }}
+    app: agent-especialista
+    component: especialista
+spec:
+  replicas: {{ .Values.agents.especialista.replicas }}
+  selector:
+    matchLabels:
+      app: agent-especialista
+  template:
+    metadata:
+      labels:
+        {{- include "incident-pipeline.labels" . | nindent 8 }}
+        app: agent-especialista
+        component: especialista
+    spec:
+      serviceAccountName: agent-especialista
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.security.podSecurityContext | nindent 8 }}
+      containers:
+        - name: especialista
+          image: {{ printf "%s/agent-especialista:%s" .Values.image.registry .Values.image.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.security.containerSecurityContext | nindent 12 }}
+          env:
+            - name: LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+            - name: OUTPUT_PATH
+              value: "/data/out"
+            - name: STATE_PATH
+              value: "/data/.state"
+            - name: HEALTH_PORT
+              value: "8080"
+            - name: USAR_LLM
+              value: {{ .Values.agents.especialista.usarLlm | quote }}
+            - name: MODELO_LLM
+              value: {{ .Values.agents.especialista.modeloLlm | quote }}
+            {{- if .Values.agents.especialista.llmBaseUrl }}
+            - name: LLM_BASE_URL
+              value: {{ .Values.agents.especialista.llmBaseUrl | quote }}
+            {{- end }}
+            {{- if .Values.customConfig.especialistaKbConfigMap }}
+            - name: BASE_CONHECIMENTO_PATH
+              value: "/etc/incident-pipeline/kb"
+            {{- end }}
+            {{- if $secret }}
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: openai-api-key
+                  optional: true
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: anthropic-api-key
+                  optional: true
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.agents.especialista.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data/out
+              subPath: out
+            - name: data
+              mountPath: /data/.state
+              subPath: .state
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.customConfig.especialistaKbConfigMap }}
+            - name: custom-kb
+              mountPath: /etc/incident-pipeline/kb
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $pvc }}
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.customConfig.especialistaKbConfigMap }}
+        - name: custom-kb
+          configMap:
+            name: {{ .Values.customConfig.especialistaKbConfigMap }}
+        {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-handoff
+  labels:
+    {{- include "incident-pipeline.labels" . | nindent 4 }}
+    app: agent-handoff
+    component: handoff
+spec:
+  replicas: {{ .Values.agents.handoff.replicas }}
+  selector:
+    matchLabels:
+      app: agent-handoff
+  template:
+    metadata:
+      labels:
+        {{- include "incident-pipeline.labels" . | nindent 8 }}
+        app: agent-handoff
+        component: handoff
+    spec:
+      serviceAccountName: agent-handoff
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.security.podSecurityContext | nindent 8 }}
+      containers:
+        - name: handoff
+          image: {{ printf "%s/agent-handoff:%s" .Values.image.registry .Values.image.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.security.containerSecurityContext | nindent 12 }}
+          env:
+            - name: LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+            - name: OUTPUT_PATH
+              value: "/data/out"
+            - name: STATE_PATH
+              value: "/data/.state"
+            - name: HEALTH_PORT
+              value: "8080"
+            - name: CANAIS
+              value: {{ .Values.agents.handoff.canais | quote }}
+            - name: JIRA_PROJECT_KEY
+              value: {{ .Values.agents.handoff.jiraProjectKey | quote }}
+            - name: HTTP_IP_FAMILY
+              value: {{ .Values.agents.handoff.httpIpFamily | quote }}
+            {{- if $secret }}
+            {{- range $env := list
+              (dict "name" "GOOGLE_CHAT_WEBHOOK_URL" "key" "google-chat-webhook-url")
+              (dict "name" "SLACK_WEBHOOK_URL" "key" "slack-webhook-url")
+              (dict "name" "TEAMS_WEBHOOK_URL" "key" "teams-webhook-url")
+              (dict "name" "JIRA_URL" "key" "jira-url")
+              (dict "name" "JIRA_USER" "key" "jira-user")
+              (dict "name" "JIRA_TOKEN" "key" "jira-token")
+              (dict "name" "SMTP_HOST" "key" "smtp-host")
+              (dict "name" "SMTP_PORT" "key" "smtp-port")
+              (dict "name" "SMTP_USER" "key" "smtp-user")
+              (dict "name" "SMTP_PASS" "key" "smtp-pass")
+              (dict "name" "EMAIL_FROM" "key" "email-from")
+              (dict "name" "EMAIL_TO" "key" "email-to")
+            }}
+            - name: {{ $env.name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ $env.key }}
+                  optional: true
+            {{- end }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.agents.handoff.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data/out
+              subPath: out
+            - name: data
+              mountPath: /data/.state
+              subPath: .state
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $pvc }}
+        - name: tmp
+          emptyDir: {}
