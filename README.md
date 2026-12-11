@@ -193,44 +193,53 @@ kubectl -n agent-system exec deploy/agent-redator -c redator -- ls -la /data/out
 ```
 incident-pipeline/
 ├── agents/
-│   ├── redator/           # Sanitização de segredos
+│   ├── redator/           # Sanitização de segredos + receiver HTTP/Alertmanager
 │   │   ├── src/redator/
+│   │   │   ├── main.py
+│   │   │   └── ingest.py  # POST /ingest e /alerts/alertmanager (stdlib)
 │   │   ├── tests/
-│   │   ├── watcher.py     # Loop de polling compartilhado + idempotência + /health
-│   │   ├── Dockerfile
+│   │   ├── watcher.py     # Loop de polling compartilhado + idempotência + /health + /metrics
+│   │   ├── Dockerfile     # Multi-stage, non-root, sem gcc
 │   │   └── pyproject.toml
-│   ├── triador/           # Classificação de domínio
+│   ├── triador/           # Classificação de domínio (calibrada + keywords extras)
 │   │   ├── src/triador/
 │   │   ├── tests/
 │   │   ├── watcher.py
 │   │   ├── Dockerfile
 │   │   └── pyproject.toml
-│   ├── especialista/      # Análise causa raiz (mock/LLM)
+│   ├── especialista/      # Análise causa raiz (KB plugável / LLM OpenAI-compatible/Anthropic)
 │   │   ├── src/especialista/
 │   │   ├── tests/
 │   │   ├── watcher.py
 │   │   ├── Dockerfile
 │   │   └── pyproject.toml
-│   └── handoff/           # Notificação Jira/Slack/Email
+│   └── handoff/           # Notificação Jira/Slack/Email/Teams/Google Chat
 │       ├── src/handoff/
+│       │   ├── main.py
+│       │   └── http_client.py  # HTTP_IP_FAMILY=4|6|auto
 │       ├── tests/
 │       ├── watcher.py
 │       ├── Dockerfile
 │       └── pyproject.toml
 ├── shared/                # Biblioteca comum
 │   ├── src/agent_shared/
-│   │   ├── schemas.py     # Pydantic models (contrato)
-│   │   ├── utils.py       # Redaction, logging, pipeline ID
+│   │   ├── schemas.py     # Pydantic models (UTC aware, alias ambiguo/ambíguo)
+│   │   ├── utils.py       # Redaction extensível, logging JSON seguro, pipeline ID
 │   │   ├── state.py       # Idempotência persistente dos watchers
-│   │   ├── health.py      # Endpoint /health (stdlib)
-│   │   └── watcher.py     # Loop de polling, backoff e ordenação
+│   │   ├── leases.py      # Lease atômico por arquivo entre réplicas
+│   │   ├── retention.py   # Poda opcional do PVC por RETENTION_DAYS
+│   │   ├── health.py      # Endpoints /health e /metrics (Prometheus 0.0.4, stdlib)
+│   │   └── watcher.py     # Loop de polling, settle, backoff e ordenação
 │   ├── tests/
 │   └── pyproject.toml
+├── charts/
+│   └── incident-pipeline/ # Helm chart GitOps-ready (existingSecret, PSS, NetworkPolicy, ServiceMonitor)
 ├── k8s/
-│   ├── base/              # Manifests base
+│   ├── base/              # Manifests base (least-privilege RBAC, PSS, NetworkPolicy)
 │   │   ├── namespace.yaml
 │   │   ├── pvc.yaml
 │   │   ├── rbac.yaml
+│   │   ├── networkpolicy.yaml
 │   │   ├── *-deployment.yaml
 │   │   ├── config-secrets.yaml (kustomize generators)
 │   │   └── kustomization.yaml
@@ -255,6 +264,15 @@ incident-pipeline/
 └── .github/workflows/ci-cd.yaml
 ```
 
+### Deploy GitOps com Helm (`charts/incident-pipeline`)
+
+Para ambientes geridos por Argo CD ou Flux, use o chart em [`charts/incident-pipeline/`](charts/incident-pipeline/README.md):
+
+- Usa **`existingSecret`** (nunca gera `kind: Secret` vazio, evitando sobrescrever SealedSecrets/Vault no sync).
+- Aplica Pod Security Standards (`readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `drop: [ALL]`, `RuntimeDefault`), `automountServiceAccountToken: false` e `NetworkPolicy` default-deny.
+- Isola `subPath: in` exclusivamente em `agent-redator` (e opcionalmente `agent-ingest`).
+- Suporta `ServiceMonitor` opcional (`metrics.serviceMonitor.enabled: true`) e ConfigMaps plugáveis para padrões de redação, palavras-chave do Triador e base de conhecimento do Especialista.
+
 ---
 
 ## ⚙️ Configuração
@@ -268,16 +286,22 @@ incident-pipeline/
 | `OUTPUT_PATH` | ✅ | ✅ | ✅ | ✅ |
 | `STATE_PATH` | ✅ | ✅ | ✅ | ✅ |
 | `HEALTH_PORT` | ✅ | ✅ | ✅ | ✅ |
-| `S3_BUCKET` | ✅ | ✅ | ✅ | ✅ |
-| `LOKI_URL` | ✅ | ✅ | ✅ | ✅ |
+| `RETENTION_DAYS` | ✅ | ✅ | ✅ | ✅ |
+| `PADROES_CUSTOMIZADOS_PATH` / `PADROES_CUSTOMIZADOS` | ✅ | | | |
+| `INGEST_PORT` / `INGEST_AUTH_TOKEN` / `INGEST_MAX_BYTES` | ✅ (ingest) | | | |
 | `MODELO_CLASSIFICACAO` | | ✅ | | |
 | `THRESHOLD_CONFIANCA` | | ✅ | | |
+| `PALAVRAS_CHAVE_PATH` | | ✅ | | |
 | `USAR_LLM` | | | ✅ | |
 | `MODELO_LLM` | | | ✅ | |
+| `LLM_BASE_URL` (Ollama / vLLM / LiteLLM) | | | ✅ | |
+| `BASE_CONHECIMENTO_PATH` (arquivo ou diretório JSON) | | | ✅ | |
 | `CANAIS` | | | | ✅ |
+| `HTTP_IP_FAMILY` (`auto` / `4` / `6`) | | | | ✅ |
 | `JIRA_PROJECT_KEY` | | | | ✅ |
 | `SLACK_WEBHOOK_URL` (secret) | | | | ✅ |
 | `GOOGLE_CHAT_WEBHOOK_URL` (secret) | | | | ✅ |
+| `TEAMS_WEBHOOK_URL` (secret) | | | | ✅ |
 
 `STATE_PATH` (default `/data/.state`) guarda o JSON de idempotência de cada watcher —
 precisa estar no PVC, não no filesystem do container, senão o restart reprocessa tudo.
@@ -384,25 +408,24 @@ curl -s localhost:8080/health
 }
 ```
 
-### Métricas Prometheus: não implementado
+### Métricas Prometheus (`/metrics`)
 
-Esta seção antes documentava queries como `agent_pipeline_processed_total` e
-`agent_redator_redactions_total`. **Nenhuma dessas métricas é emitida** — não
-há `prometheus_client` no projeto nem endpoint `/metrics`. Prometer métrica
-inexistente é pior do que não documentar.
+Cada watcher expõe `GET /metrics` no formato Prometheus exposition 0.0.4 (stdlib, na mesma porta `HEALTH_PORT` do `/health`), lendo diretamente `Varredura.stats()`:
 
-O que um exporter precisa expor, usando os contadores que já existem em
-`Varredura.stats()`:
+```bash
+kubectl -n agent-system port-forward deploy/agent-handoff 8080:8080 &
+curl -s localhost:8080/metrics
+```
 
-| Métrica proposta | Origem |
-|------------------|--------|
-| `agent_pipeline_processed_total{agent}` | `processados_nesta_sessao` |
-| `agent_pipeline_failures_total{agent}` | `falhas_nesta_sessao` |
-| `agent_pipeline_retry_pending{agent}` | `em_espera_de_retry` |
-| `agent_pipeline_known_files{agent}` | `arquivos_conhecidos` |
+| Métrica | Tipo | Origem |
+|---------|------|--------|
+| `agent_pipeline_processed_total{agent}` | `counter` | `processados_nesta_sessao` |
+| `agent_pipeline_failures_total{agent}` | `counter` | `falhas_nesta_sessao` |
+| `agent_pipeline_retry_pending{agent}` | `gauge` | `em_espera_de_retry` |
+| `agent_pipeline_known_files{agent}` | `gauge` | `arquivos_conhecidos` |
+| `agent_pipeline_uptime_seconds{agent}` | `gauge` | `uptime_seconds` |
 
-Está no backlog (B-10). O `monitoring/prometheus.yml` do compose sobe o
-Prometheus, mas hoje não tem o que raspar.
+No Helm chart (`charts/incident-pipeline`), habilite `metrics.serviceMonitor.enabled: true` para coleta automática via `kube-prometheus-stack`.
 
 ### Logs
 
@@ -423,9 +446,8 @@ kubectl -n agent-system logs deploy/agent-handoff -c handoff -f
 
 ### Dashboards (Grafana)
 
-`monitoring/grafana/` tem provisioning e um dashboard de exemplo, mas ele lê
-das métricas acima — que ainda não existem. Serve como ponto de partida, não
-como painel em funcionamento.
+`monitoring/grafana/` tem provisioning e um dashboard de exemplo pronto para ser
+adaptado às métricas expostas em `/metrics` (`agent_pipeline_*`).
 
 ## 🧪 Testes
 
@@ -576,37 +598,38 @@ print([r.path for r in app.routes])
 
 ## 📈 Roadmap
 
-Estado real em 2026-12-11: Fase 1 em produção de baixa escala (microk8s),
-144 testes, CI verde. Detalhe priorizado em [docs/backlog.md](docs/backlog.md).
+Estado real em 2026-12-11: Fase 1 endurecida e GitOps-ready (Helm + PSS + NetworkPolicy),
+184 testes, CI verde (`pytest`, `ruff`, `mypy`, `helm lint`, `e2e`). Detalhe priorizado em [docs/backlog.md](docs/backlog.md).
 
-### Feito (v0.1.0)
+### Feito (v0.1.0 → v0.2.0)
 
 - [x] 4 micro-agentes com deploy independente (ADR 001)
 - [x] Coordenação por arquivos em PVC + polling (ADR 002, Fase 1)
 - [x] Idempotência persistente entre restarts
 - [x] **Lease entre réplicas** — sem ticket duplicado (B-01)
 - [x] **Settle** — não processa arquivo ainda em escrita (B-02)
-- [x] **Correlação de `pipeline_id`** entre as 4 etapas (B-03)
-- [x] `/health` real, usado por liveness/readiness
-- [x] Canal Google Chat
-- [x] CI/CD: teste, lint, typecheck, build de imagem
+- [x] **Correlação de `pipeline_id`** + leitura de conteúdo sanitizado via sidecar `.record.json` (B-03)
+- [x] **B-04 / B-05 / B-08 / B-09** — `UnboundLocalError`, especialista ativo em dev, `mypy` e `ruff` verdes no CI
+- [x] **B-06 / B-07** — alias `ambiguo`/`ambíguo` retrocompatível e timestamps UTC aware
+- [x] **B-10** — `/health` e `/metrics` (Prometheus exposition 0.0.4, stdlib)
+- [x] **B-11** — calibração de confiança do Triador + palavras-chave extensíveis (`PALAVRAS_CHAVE_PATH`)
+- [x] **Hardening** — redação ampliada e extensível, log JSON seguro, escape HTML no Handoff, PSS, least-privilege RBAC, NetworkPolicy e isolamento `/data/in`
+- [x] **LLM local & KB plugável** — `LLM_BASE_URL` (Ollama/vLLM/LiteLLM), prompt hardening `<INCIDENT_LOG>`, `BASE_CONHECIMENTO_PATH`
+- [x] **Ingest HTTP/Alertmanager & resiliência** — `redator.ingest` (`POST /ingest`, `/alerts/alertmanager`), retenção por `RETENTION_DAYS`, `HTTP_IP_FAMILY`
+- [x] **Helm chart GitOps-ready** — `charts/incident-pipeline/` com `existingSecret` e `ServiceMonitor`
+- [x] CI/CD: teste, lint, typecheck, Helm lint, E2E, build de imagem
 - [x] Licença Apache 2.0
 
 ### Próximo
 
-- [ ] **B-06**: renomear `ambíguo` → `ambiguo` com alias de compatibilidade
-- [ ] **B-10**: métricas Prometheus (exporter lendo `Varredura.stats()`)
-- [ ] **B-11**: calibrar a classificação (confiança e threshold) com um
-      conjunto rotulado; hoje um caso claramente Airflow sai 0.39
-- [ ] **B-12**: cobertura dos agentes de 48–56% para 80%
+- [ ] **B-12**: elevar cobertura dos caminhos CLI dos agentes de ~50% para 80%
 
 ### Depois
 
+- [ ] Streaming no Redator para logs >50 MB
 - [ ] Fase 2: S3 (retenção) + Kafka (múltiplas réplicas por agente) — só
       quando o PVC `ReadWriteOnce` ou a retenção doerem de verdade
 - [ ] HPA/KEDA (ADR 005)
-- [ ] SealedSecrets/Vault (ADR 004)
-- [ ] Ingest HTTP (webhook receiver) e streaming no Redator para logs >50 MB
 
 ### Fora de escopo (descartado)
 
@@ -659,4 +682,4 @@ Licenciado sob a **Apache License 2.0** — veja [LICENSE](LICENSE).
 
 ---
 
-*Última atualização: 2024-11-03 | Versão: 0.1.0-dev*
+*Última atualização: 2026-12-11 | Versão: 0.2.0-dev*

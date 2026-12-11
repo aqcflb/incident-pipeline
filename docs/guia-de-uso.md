@@ -153,9 +153,9 @@ O `pipeline_id` é o mesmo em todos — é o que permite juntar as etapas.
 | `tags` | palavras-chave que dispararam a classificação |
 | `ambíguo` | se `true`, o Especialista analisa antes do handoff |
 
-> **Atenção ao `ambíguo`:** o nome tem acento, e ele é a chave JSON também.
-> Em código, use `classificacao.ambíguo`; em integração externa, leia a chave
-> `"ambíguo"`. Está no backlog (B-06) trocar por `ambiguo` com alias.
+> **Compatibilidade `ambíguo` / `ambiguo`:** `ClassificacaoOutput` aceita ambas
+> as chaves na desserialização (`"ambíguo"` e `"ambiguo"`) e expõe a property
+> `classificacao.ambiguo` em Python (B-06 resolvido).
 
 ### 4.2 `*.classificacao.analise.json`
 
@@ -297,17 +297,22 @@ json.dump(d, open(p,'w'))"
 
 ---
 
-## 9. O que ainda não é confiável
+## 9. Limitações conhecidas e dicas de produção
 
-Documentado para você não confiar demais:
-
-- **A classificação é heurística de palavras-chave.** O caso do próprio
-  repositório (`DAG ... failed` + `Scheduler heartbeat missed`) sai com
-  confiança 0.39 e cai como ambíguo, apesar de ser claramente Airflow. Não use
-  o `dominio` como verdade para roteamento sem revisar (B-11 no backlog).
-- **A análise sem LLM é estática.** É a primeira causa comum do domínio, não a
-  sua causa. `USAR_LLM=true` muda isso, mas custa dinheiro por incidente.
-- **Não há métricas Prometheus**, apesar de o README mostrar PromQL. O
-  `/health` é o que existe hoje (B-10).
-- **Múltiplas réplicas são seguras contra duplicata** (lease), mas o estado
-  precisa estar num volume compartilhado. Ver B-01 no backlog.
+- **Classificação por palavras-chave calibrada (B-11):** a confiança usa hits
+  distintos e margem sobre o 2º domínio, e aceita vocabulário extra via
+  `PALAVRAS_CHAVE_PATH` (ConfigMap). Ainda assim, revise periodicamente o
+  `THRESHOLD_CONFIANCA` para seus logs.
+- **Análise sem LLM (`USAR_LLM=false`):** usa a base de conhecimento estática
+  (extensível via `BASE_CONHECIMENTO_PATH`). Para diagnóstico real, habilite
+  `USAR_LLM=true` apontando para OpenAI, Anthropic ou um endpoint local
+  OpenAI-compatible via `LLM_BASE_URL` (Ollama/vLLM/LiteLLM).
+- **Ingest HTTP / Alertmanager:** além de gravar arquivos diretamente em
+  `/data/in`, você pode habilitar o receiver `python -m redator.ingest`
+  (`POST /ingest` e `POST /alerts/alertmanager`, com Bearer auth opcional).
+- **Observabilidade:** todos os agentes expõem `/health` e `/metrics`
+  (Prometheus exposition 0.0.4) na mesma porta `HEALTH_PORT`.
+- **Retenção do PVC:** configure `RETENTION_DAYS` para poda automática de
+  artefatos antigos em `/data/out`.
+- **Múltiplas réplicas:** são seguras contra duplicata (lease + estado
+  compartilhado no PVC), desde que o volume seja compartilhado (RWX em multi-nó).

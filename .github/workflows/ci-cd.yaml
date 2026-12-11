@@ -225,8 +225,17 @@ jobs:
           pip install -e "./agents/especialista[dev]"
           pip install -e "./agents/handoff[dev]"
 
-      - name: Run integration tests
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Lint integration tests and scripts
+        run: ruff check tests/integration scripts
+
+      - name: Run integration tests (including Helm lint/template)
         run: pytest tests/integration -v
+
+      - name: Run E2E watchers smoke test
+        run: python scripts/verify_watchers_e2e.py
 
   # ===================== Build & Push Images =====================
   build-images:
