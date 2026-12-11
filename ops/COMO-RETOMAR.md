@@ -73,6 +73,26 @@ Os incidentes que estavam em backoff são entregues automaticamente.
 > **Cuidado:** `kubectl apply -k k8s/overlays/dev` regenera esse secret com
 > valor **vazio** e apaga o webhook. Depois de qualquer `apply`, reaplique a URL.
 
+### Aviso sobre um `kubectl apply` fantasma
+
+Durante o desligamento, um `git push` emitiu erros de `kubectl apply` no
+stderr **sem ter sido chamado pelo comando**. A mensagem era
+`spec.selector: field is immutable`, e a origem não foi identificada (sem git
+hooks, sem alias, sem processo em background, não reproduz no `git push
+--dry-run`).
+
+O cluster ficou íntegro (4 pods Running, selectors corretos), mas o incidente
+**zerou o secret** — como o webhook já estava vazio, não houve perda. Se isso
+acontecer de novo com valor configurado, o handoff volta ao backoff. Confira
+depois de qualquer `push`:
+
+```bash
+microk8s kubectl -n agent-system exec deploy/agent-handoff -c handoff -- \
+  sh -c 'echo "${GOOGLE_CHAT_WEBHOOK_URL:-VAZIO}"'
+```
+
+Se aparecer `VAZIO`, reaplique a URL (§2).
+
 ## 3. Verificar que está tudo bem
 
 ```bash
