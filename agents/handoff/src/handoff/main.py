@@ -164,6 +164,7 @@ class HandoffAgent:
             causa_raiz=analise.causa_raiz if analise else None,
             solucao_sugerida=analise.solucao_sugerida if analise else None,
             acoes_imediatas=analise.acoes_imediatas if analise else [],
+            origem_analise=analise.origem_analise if analise else None,
             labels=labels,
             assignees=assignees,
             classificacao_id=getattr(classificacao, "limpo_id", None),
@@ -365,6 +366,13 @@ class HandoffAgent:
                 "decoratedText": {
                     "topLabel": "Pipeline ID",
                     "text": _esc(payload.classificacao_id),
+                }
+            })
+        if payload.origem_analise:
+            widgets_resumo.append({
+                "decoratedText": {
+                    "topLabel": "Origem da análise",
+                    "text": _esc(payload.origem_analise),
                 }
             })
 
