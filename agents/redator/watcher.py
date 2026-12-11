@@ -15,6 +15,7 @@ sys.path.insert(0, "/app/agents/redator/src")
 from redator.main import RedatorAgent
 
 from agent_shared.schemas import AgenteRole, RedatorConfig
+from agent_shared.utils import carregar_padroes_customizados
 from agent_shared.watcher import rodar_watcher
 
 logging.basicConfig(
@@ -26,12 +27,17 @@ logger = logging.getLogger("redator-watcher")
 IN_DIR = Path(os.getenv("INPUT_PATH", "/data/in"))
 OUT_DIR = Path(os.getenv("OUTPUT_PATH", "/data/out"))
 STATE_DIR = Path(os.getenv("STATE_PATH", "/data/.state"))
+PADROES_CUSTOMIZADOS = carregar_padroes_customizados(
+    caminho=os.getenv("PADROES_CUSTOMIZADOS_PATH"),
+    inline=os.getenv("PADROES_CUSTOMIZADOS"),
+)
 
 agente = RedatorAgent(
     RedatorConfig(
         role=AgenteRole.REDATOR,
         input_path=str(IN_DIR),
         output_path=str(OUT_DIR),
+        padroes_customizados=PADROES_CUSTOMIZADOS,
         log_level="INFO",
     )
 )

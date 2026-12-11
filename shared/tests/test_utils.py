@@ -8,6 +8,7 @@ from agent_shared.schemas import BrutoInput, PipelineRecord
 from agent_shared.utils import (
     PADROES_SENSIVEIS_DEFAULT,
     carregar_json,
+    carregar_padroes_customizados,
     compilar_padroes,
     gerar_pipeline_id,
     redatar_texto,
@@ -165,6 +166,117 @@ class TestUtils:
         assert resultado.count("[REDACTED:TOKEN]") == 2
         assert redacoes.count("senha") == 2
         assert redacoes.count("token") == 2
+
+    def test_logging_json_escapa_aspas_e_quebras_de_linha(self):
+        """Evita log injection e JSON inválido quando a mensagem contém aspas ou \\n."""
+        import json
+        import logging
+
+        logger = setup_logging("INFO", "test-json-safety")
+        formatter = logger.handlers[0].formatter
+        assert formatter is not None
+
+        record = logging.LogRecord(
+            name="test-json-safety",
+            level=logging.ERROR,
+            pathname=__file__,
+            lineno=1,
+            msg='erro com "aspas"\n{"level": "INFO", "fake": true}',
+            args=(),
+            exc_info=None,
+        )
+        linha = formatter.format(record)
+        assert "\n" not in linha
+        dados = json.loads(linha)
+        assert dados["level"] == "ERROR"
+        assert dados["agent"] == "test-json-safety"
+        assert 'erro com "aspas"' in dados["message"]
+
+    def test_redatar_bearer_opaco_e_basic_auth(self):
+        """Headers Authorization Bearer (não-JWT) e Basic precisam ser redatados."""
+        texto = (
+            "Authorization: Bearer opaque_token_xyz987654\n"
+            "Authorization: Basic dXNlcjpzZW5oYTEyMw=="
+        )
+        resultado, redacoes = redatar_texto(texto)
+
+        assert "opaque_token_xyz987654" not in resultado
+        assert "dXNlcjpzZW5oYTEyMw==" not in resultado
+        assert redacoes.count("token") == 2
+
+    def test_redatar_pem_privada_multilinha(self):
+        """Blocos PEM multi-linha devem ser redatados por inteiro."""
+        texto = (
+            "antes\n"
+            "-----BEGIN RSA PRIVATE KEY-----\n"
+            "MIIEowIBAAKCAQEAfakekeymaterial1234567890\n"
+            "secondlineoffakekeymaterial\n"
+            "-----END RSA PRIVATE KEY-----\n"
+            "depois"
+        )
+        resultado, redacoes = redatar_texto(texto)
+
+        assert "MIIEowIBAAKCAQEA" not in resultado
+        assert "secondlineoffakekeymaterial" not in resultado
+        assert "[REDACTED:PRIVATE_KEY]" in resultado
+        assert "private_key" in redacoes
+
+    def test_redatar_jdbc_e_xml_configs(self):
+        """URLs JDBC e propriedades XML de senha devem ser redatadas."""
+        texto = (
+            "url=jdbc:postgresql://svc_user:DbPass99@db.example:5432/analytics\n"
+            "hive=jdbc:hive2://hive.example:10000/default;user=u;password=HivePass88;ssl=true\n"
+            "<property><name>javax.jdo.option.ConnectionPassword</name>"
+            "<value>MetaPass77</value></property>"
+        )
+        resultado, _ = redatar_texto(texto)
+
+        assert "DbPass99" not in resultado
+        assert "HivePass88" not in resultado
+        assert "MetaPass77" not in resultado
+        assert ";ssl=true" in resultado
+
+    def test_redatar_senha_com_espacos_entre_aspas_e_sem_falso_positivo(self):
+        """Valores entre aspas com espaços são redatados; 'bypass=true' não é senha."""
+        texto = '{"password": "minha senha secreta"} bypass=true'
+        resultado, _ = redatar_texto(texto)
+
+        assert "minha senha secreta" not in resultado
+        assert "bypass=true" in resultado
+
+    def test_redatar_tokens_plataforma_e_webhooks(self):
+        """Tokens de plataformas conhecidas e webhooks com segredo na URL."""
+        texto = (
+            "gh=ghp_1234567890abcdefghij123456\n"
+            "gl=glpat-1234567890abcdefghij\n"
+            "ai=sk-ant-api03-1234567890abcdefghij\n"
+            "slack=https://hooks.slack.com/services/T000/B000/SECRETTOKEN\n"
+            "gchat=https://chat.googleapis.com/v1/spaces/AAA/messages?key=K1&token=T1"
+        )
+        resultado, _ = redatar_texto(texto)
+
+        assert "ghp_1234567890" not in resultado
+        assert "glpat-1234567890" not in resultado
+        assert "sk-ant-api03" not in resultado
+        assert "SECRETTOKEN" not in resultado
+        assert "key=K1" not in resultado
+
+    def test_carregar_padroes_customizados(self, tmp_path):
+        """Carrega regex extras de arquivo (ignorando comentários) e inline."""
+        arq = tmp_path / "padroes.txt"
+        arq.write_text("# comentário\n\nHOST-[0-9]{4}\n", encoding="utf-8")
+
+        padroes = carregar_padroes_customizados(
+            caminho=arq,
+            inline="CORP-[A-Z]+;;INTERNAL_[0-9]+",
+        )
+        assert padroes == ["HOST-[0-9]{4}", "CORP-[A-Z]+", "INTERNAL_[0-9]+"]
+
+        compilados = compilar_padroes(padroes)
+        resultado, redacoes = redatar_texto("erro em HOST-1234 na rede CORP-PROD", compilados)
+        assert "HOST-1234" not in resultado
+        assert "CORP-PROD" not in resultado
+        assert redacoes.count("custom") == 2
 
 
 if __name__ == "__main__":

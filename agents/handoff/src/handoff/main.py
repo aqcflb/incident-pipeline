@@ -10,12 +10,14 @@ Envia incidentes para:
 Suporta modo mock para desenvolvimento.
 """
 import argparse
+import html
 import smtplib
 import sys
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from agent_shared.schemas import (
     AgenteRole,
@@ -250,18 +252,20 @@ class HandoffAgent:
             msg["To"] = ", ".join(email_to)
             msg["Subject"] = payload.titulo
 
-            # HTML body
-            html = f"""
+            # HTML body (escapado para evitar HTML/XSS injection via log)
+            titulo_seguro = html.escape(payload.titulo, quote=True)
+            descricao_segura = html.escape(payload.descricao, quote=True)
+            corpo_html = f"""
             <html>
             <body>
-                <h2>{payload.titulo}</h2>
-                <pre>{payload.descricao}</pre>
+                <h2>{titulo_seguro}</h2>
+                <pre>{descricao_segura}</pre>
                 <hr>
                 <p><small>Automatizado pelo Agent Handoff</small></p>
             </body>
             </html>
             """
-            msg.attach(MIMEText(html, "html"))
+            msg.attach(MIMEText(corpo_html, "html"))
 
             with smtplib.SMTP(smtp_host, smtp_port) as server:
                 server.starttls()
@@ -335,19 +339,30 @@ class HandoffAgent:
 
         # Chat tem limite de 32.000 bytes por mensagem (conteúdo + cards).
         # Cortamos o texto com folga e deixamos o resto no payload salvo em disco.
-        widgets = [{"textParagraph": {"text": payload.descricao[:6000]}}]
+        # Google Chat interpreta um subconjunto de HTML em textParagraph; escapar
+        # evita injection de markup/links maliciosos vindos do log ou do LLM.
+        widgets = [
+            {"textParagraph": {"text": html.escape(payload.descricao[:6000], quote=True)}}
+        ]
         if payload.acoes_imediatas:
             widgets.append({
                 "textParagraph": {
-                    "text": "".join(f"• {a}<br>" for a in payload.acoes_imediatas[:10])
+                    "text": "".join(
+                        f"• {html.escape(a, quote=True)}<br>"
+                        for a in payload.acoes_imediatas[:10]
+                    )
                 }
             })
         if payload.referencias:
-            widgets.append({
-                "textParagraph": {
-                    "text": "".join(f'<a href="{r}">{r}</a><br>' for r in payload.referencias[:5])
-                }
-            })
+            linhas_ref = []
+            for ref in payload.referencias[:5]:
+                ref_segura = html.escape(ref, quote=True)
+                parsed = urlparse(ref)
+                if parsed.scheme in ("http", "https") and parsed.netloc:
+                    linhas_ref.append(f'<a href="{ref_segura}">{ref_segura}</a><br>')
+                else:
+                    linhas_ref.append(f"{ref_segura}<br>")
+            widgets.append({"textParagraph": {"text": "".join(linhas_ref)}})
 
         mensagem: dict[str, Any] = {
             "cardsV2": [{
