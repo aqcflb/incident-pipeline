@@ -3,6 +3,10 @@ name: CI - Agent Pipeline
 on:
   push:
     branches: [main, develop]
+    # Tag de release precisa buildar imagem: deploy-prod depende de
+    # build-images, e sem este trigger o job era pulado junto (o tag saía
+    # sem imagem publicada e sem deploy).
+    tags: ["v*"]
   pull_request:
     branches: [main, develop]
 
@@ -241,7 +245,11 @@ jobs:
   build-images:
     name: Build & Push Docker Images
     needs: [test-shared, test-redator, test-triador, test-especialista, test-handoff, test-integration]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Branch main usa `latest`; tag `v*` publica a imagem versionada que o
+    # deploy-prod referencia via ${{ github.ref_name }}.
+    if: |
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -271,6 +279,11 @@ jobs:
             type=ref,event=branch
             type=sha,prefix={{branch}}-
             type=raw,value=latest,enable={{is_default_branch}}
+            # `v1.0.0-beta-1` e `1.0.0-beta-1` apontam para a mesma imagem;
+            # deploy-prod usa ${{ github.ref_name }} (a forma com `v`).
+            type=ref,event=tag
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
 
       - name: Build and push
         uses: docker/build-push-action@v5
