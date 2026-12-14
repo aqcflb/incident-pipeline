@@ -26,13 +26,16 @@ spec:
     matchExpressions:
       - key: component
         operator: In
-        values: ["redator", "triador", "especialista", "handoff"]
+        values: ["redator", "triador", "especialista", "handoff", "ingest"]
   policyTypes:
     - Ingress
   ingress:
     - ports:
         - protocol: TCP
           port: 8080
+        # ingest: POST /ingest e /alerts/alertmanager (Health é 8081 também)
+        - protocol: TCP
+          port: 8081
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

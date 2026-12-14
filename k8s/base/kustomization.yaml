@@ -8,10 +8,12 @@ resources:
   - pvc.yaml
   - rbac.yaml
   - networkpolicy.yaml
+  - services.yaml
   - redator-deployment.yaml
   - triador-deployment.yaml
   - especialista-deployment.yaml
   - handoff-deployment.yaml
+  - ingest-deployment.yaml
 
 configMapGenerator:
   - name: agent-config
@@ -19,6 +21,12 @@ configMapGenerator:
       - s3-bucket=agent-incidents-prod
       - loki-url=http://loki.monitoring:3100
       - jira-project-key=INC
+      - llm-base-url=
+      - base-conhecimento-path=
+      - padroes-customizados=
+      - padroes-customizados-path=
+      - palavras-chave-path=
+      - retention-days=0
 
 # Esta é a lista COMPLETA de chaves esperadas, todas vazias.
 # Em produção o secret é criado FORA do kustomize (SealedSecret/Vault) e o
@@ -43,6 +51,7 @@ secretGenerator:
       - teams-webhook-url=
       - openai-api-key=
       - anthropic-api-key=
+      - ingest-auth-token=
 
 labels:
   - pairs:
