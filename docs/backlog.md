@@ -206,6 +206,14 @@ pipeline (ingest + Services + scrape no kustomize) e entregou o ambiente local
 (`make demo`, sem credencial). O que segue é o que diferencia "roda no meu
 cluster" de "opera em produção".
 
+**RESOLVIDO no beta.1 — o "kubectl apply fantasma".** O apply do kustomize
+deste repo caía no cluster **errado**: `make deploy-dev` usava o `kubectl` do
+PATH, que aqui aponta para `k3d-theseed-k8s` (contexto de outro projeto) e tem
+um `agent-system` de 40 dias com o manifest antigo. Daí `spec.selector: field is
+immutable` aparecendo "sem ter sido chamado". Corrigido: `KUBECTL` default é
+`microk8s kubectl` e todo alvo que escreve no cluster passa por
+`checar-contexto`. Restos criados no cluster alheio foram removidos.
+
 **Evidência nova (beta.1):** nesta rodada, *todos* os bugs de configuração
 nasceram da divergência Helm x kustomize — LLM (`LLM_BASE_URL`,
 `OPENAI_API_KEY`), `PADROES_CUSTOMIZADOS`, `PALAVRAS_CHAVE_PATH`,
