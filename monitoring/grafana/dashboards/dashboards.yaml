@@ -1,0 +1,18 @@
+# Provisioning de dashboards do Grafana.
+#
+# Sem este arquivo, o diretório montado em /etc/grafana/provisioning/dashboards
+# não é lido e o dashboard não aparece (os datasources funcionavam porque havia
+# um datasources.yaml, mas não havia um dashboards.yaml).
+apiVersion: 1
+
+providers:
+  - name: incident-pipeline
+    orgId: 1
+    folder: "Incident Pipeline"
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/provisioning/dashboards
+      foldersFromFilesStructure: false

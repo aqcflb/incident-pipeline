@@ -1,141 +1,269 @@
-version: '3.8'
+# Ambiente local de referência: sobe o pipeline inteiro com `make up`.
+#
+# Objetivo: funcionar numa máquina limpa sem configuração prévia.
+#   - Nenhuma credencial obrigatória. O Handoff entrega num sink local
+#     (`scripts/sink_webhook.py`) que grava em ./data/out/entregas.
+#   - Quem tiver webhook real preenche GOOGLE_CHAT_WEBHOOK_URL e/ou
+#     DISCORD_WEBHOOK_URL no .env. Se CANAIS listar um canal sem URL, o
+#     compose aponta aquele canal para o sink (ver o bloco do handoff), então
+#     `make demo` sempre entrega alguma coisa.
+#   - Código montado por bind-mount (./agents, ./shared): mudança no código
+#     aparece sem rebuild. As imagens usam o venv do Dockerfile só para as
+#     dependências.
+#
+# Todos os agentes compartilham ./data com o MESMO layout do cluster
+# (/data/in, /data/out, /data/.state). É o que faz o estado de "já processado"
+# e o lease valerem — não troque por um volume por agente.
+#
+# Portas no host (todas em 127.0.0.1):
+#   8081 ingest  8080 handoff  ingress 3000 Grafana  9090 Prometheus  3100 Loki
+#   8099 colheita de entregas (sink universal, usado no demo)
+#   (8090-8094 são reservadas ao `make e2e`, que sobe os watchers em processo)
+
+x-agente: &agente-base
+  build:
+    context: .
+  # O ENTRYPOINT de cada Dockerfile já é o watcher do agente.
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  volumes:
+    - ./data:/data
+    # Hot reload: o código rodado é o do host, as dependências vêm do venv da
+    # imagem. Editar um watcher e reiniciar o serviço não exige rebuild.
+    - ./agents:/app/agents:ro
+    - ./shared:/app/shared:ro
+  environment:
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    PYTHONUNBUFFERED: "1"
 
 services:
-  # Shared infrastructure
-  minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    volumes:
-      - minio-data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 30s
-      timeout: 20s
-      retries: 3
-
-  loki:
-    image: grafana/loki:2.9
-    command: -config.file=/etc/loki/local-config.yaml
-    ports:
-      - "3100:3100"
-    volumes:
-      - loki-data:/loki
-
-  prometheus:
-    image: prom/prometheus:v2.47
-    ports:
-      - "9090:9090"
-    volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
-      - prometheus-data:/prometheus
-
-  grafana:
-    image: grafana/grafana:10.1
-    ports:
-      - "3000:3000"
-    environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
-    volumes:
-      - grafana-data:/var/lib/grafana
-      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources
-      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
-
-  # Agents (run as one-shot jobs or with file watchers)
-  redator:
+  # ===================== Porta de entrada =====================
+  ingest:
+    <<: *agente-base
     build:
       context: .
       dockerfile: agents/redator/Dockerfile
-    volumes:
-      - ./data:/data
-      - ./agents/redator/src:/app/agents/redator/src:ro
+    entrypoint: ["python", "-m", "redator.ingest"]
+    command: []
     environment:
-      LOG_LEVEL: DEBUG
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PYTHONUNBUFFERED: "1"
+      INPUT_PATH: /data/in
+      INGEST_PORT: "8081"
+      INGEST_MAX_BYTES: "2097152"
+      # Vazio = sem autenticação (dev local). Preencha para exigir Bearer.
+      INGEST_AUTH_TOKEN: ${INGEST_AUTH_TOKEN:-}
+    ports:
+      - "127.0.0.1:8081:8081"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=3).status==200 else 1)
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ===================== Agentes =====================
+  redator:
+    <<: *agente-base
+    build:
+      context: .
+      dockerfile: agents/redator/Dockerfile
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PYTHONUNBUFFERED: "1"
       INPUT_PATH: /data/in
       OUTPUT_PATH: /data/out
-      S3_BUCKET: agent-incidents
-      LOKI_URL: http://loki:3100
+      STATE_PATH: /data/.state
+      HEALTH_PORT: "8080"
+      RETENTION_DAYS: ${RETENTION_DAYS:-0}
+      PADROES_CUSTOMIZADOS: ${PADROES_CUSTOMIZADOS:-}
+      PADROES_CUSTOMIZADOS_PATH: ${PADROES_CUSTOMIZADOS_PATH:-}
     depends_on:
-      - minio
-      - loki
-    profiles:
-      - agents
+      ingest:
+        condition: service_healthy
 
   triador:
+    <<: *agente-base
     build:
       context: .
       dockerfile: agents/triador/Dockerfile
-    volumes:
-      - ./data:/data
-      - ./agents/triador/src:/app/agents/triador/src:ro
     environment:
-      LOG_LEVEL: DEBUG
-      INPUT_PATH: /data/in
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PYTHONUNBUFFERED: "1"
       OUTPUT_PATH: /data/out
-      MODELO_CLASSIFICACAO: keyword
-      THRESHOLD_CONFIANCA: "0.7"
-      S3_BUCKET: agent-incidents
-      LOKI_URL: http://loki:3100
+      STATE_PATH: /data/.state
+      HEALTH_PORT: "8080"
+      RETENTION_DAYS: ${RETENTION_DAYS:-0}
+      MODELO_CLASSIFICACAO: ${MODELO_CLASSIFICACAO:-keyword}
+      THRESHOLD_CONFIANCA: ${THRESHOLD_CONFIANCA:-0.7}
+      PALAVRAS_CHAVE_PATH: ${PALAVRAS_CHAVE_PATH:-}
     depends_on:
-      - minio
-      - loki
-    profiles:
-      - agents
+      redator:
+        condition: service_started
 
   especialista:
+    <<: *agente-base
     build:
       context: .
       dockerfile: agents/especialista/Dockerfile
-    volumes:
-      - ./data:/data
-      - ./agents/especialista/src:/app/agents/especialista/src:ro
     environment:
-      LOG_LEVEL: DEBUG
-      INPUT_PATH: /data/in
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PYTHONUNBUFFERED: "1"
       OUTPUT_PATH: /data/out
-      USAR_LLM: "false"
-      MODELO_LLM: gpt-4
-      S3_BUCKET: agent-incidents
-      LOKI_URL: http://loki:3100
+      STATE_PATH: /data/.state
+      HEALTH_PORT: "8080"
+      RETENTION_DAYS: ${RETENTION_DAYS:-0}
+      # Sem chave, a análise vem da base de conhecimento estática. Com chave,
+      # basta USAR_LLM=true e MODELO_LLM/LLM_BASE_URL no .env.
+      USAR_LLM: ${USAR_LLM:-false}
+      MODELO_LLM: ${MODELO_LLM:-gpt-4}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      BASE_CONHECIMENTO_PATH: ${BASE_CONHECIMENTO_PATH:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
-      - minio
-      - loki
-    profiles:
-      - agents
+      triador:
+        condition: service_started
 
   handoff:
+    <<: *agente-base
     build:
       context: .
       dockerfile: agents/handoff/Dockerfile
-    volumes:
-      - ./data:/data
-      - ./agents/handoff/src:/app/agents/handoff/src:ro
     environment:
-      LOG_LEVEL: DEBUG
-      INPUT_PATH: /data/in
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PYTHONUNBUFFERED: "1"
       OUTPUT_PATH: /data/out
-      CANAIS: slack
-      S3_BUCKET: agent-incidents
-      LOKI_URL: http://loki:3100
+      STATE_PATH: /data/.state
+      HEALTH_PORT: "8080"
+      RETENTION_DAYS: ${RETENTION_DAYS:-0}
+      # Canais separados por vírgula: google_chat, discord, slack, teams,
+      # jira, email. `make up` entrega em um canal; `make demo` liga os dois
+      # canais que funcionam sem conta (Google Chat e Discord).
+      CANAIS: ${CANAIS:-google_chat}
+      # Se a URL do canal não vier no .env, aponta para o sink local
+      # (`sink` abaixo), que aceita qualquer payload e grava em
+      # ./data/out/entregas. Assim `make demo` entrega em qualquer máquina.
+      GOOGLE_CHAT_WEBHOOK_URL: ${GOOGLE_CHAT_WEBHOOK_URL:-http://sink:8080/hook}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-http://sink:8080/hook}
       SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      TEAMS_WEBHOOK_URL: ${TEAMS_WEBHOOK_URL:-}
+      JIRA_URL: ${JIRA_URL:-}
+      JIRA_USER: ${JIRA_USER:-}
+      JIRA_TOKEN: ${JIRA_TOKEN:-}
+      JIRA_PROJECT_KEY: ${JIRA_PROJECT_KEY:-INC}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_TO: ${EMAIL_TO:-}
+      HTTP_IP_FAMILY: ${HTTP_IP_FAMILY:-auto}
+    ports:
+      - "127.0.0.1:8080:8080"
     depends_on:
-      - minio
-      - loki
-    profiles:
-      - agents
+      especialista:
+        condition: service_started
+      sink:
+        condition: service_started
+        required: false
 
-  # Não há serviço "watcher" separado: cada agente já roda o próprio watcher
-  # (ENTRYPOINT do Dockerfile) com idempotência em /data/.state. Um watcher
-  # centralizado duplicaria o processamento.
+  # ===================== Colheita local =====================
+  # Recebe a entrega do Handoff e grava em ./data/out/entregas/<timestamp>.json.
+  # Existe para que o pipeline funcione e demonstre entrega sem webhook
+  # configurado. Com webhook real no .env, este serviço fica ocioso.
+  # Sobe só no perfil "demo" — `make up` não inclui.
+  sink:
+    image: python:3.11-slim
+    working_dir: /app
+    command: ["python", "/app/scripts/sink_webhook.py"]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./scripts:/app/scripts:ro
+      - ./data:/data
+    environment:
+      SINK_PORT: "8080"
+      SINK_OUT_DIR: /data/out/entregas
+      # Grava as entregas com o dono do host (senão o arquivo sai root:root e
+      # `make ultima-entrega` não consegue ler).
+      SINK_UID: ${LOCAL_UID:-1000}
+      SINK_GID: ${LOCAL_GID:-1000}
+    ports:
+      - "127.0.0.1:8099:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3).status==200 else 1)
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # ===================== Observabilidade (opcional) =====================
+  # `make up` sobe só o pipeline. `make up-obs` inclui estes serviços.
+  # Prometheus aqui usa scrape estático por nome de serviço (o
+  # monitoring/prometheus.yml é o do cluster, com kubernetes_sd).
+  # Tags fixas com versão que existe no Docker Hub. As antigas (v2.47,
+  # grafana 10.1, loki 2.9) não têm manifest e o pull falhava no up-obs.
+  prometheus:
+    image: prom/prometheus:v2.53.5
+    profiles: ["obs"]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=6h
+    volumes:
+      - ./monitoring/prometheus.local.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  loki:
+    image: grafana/loki:2.9.17
+    profiles: ["obs"]
+    restart: unless-stopped
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - loki-data:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+
+  grafana:
+    image: grafana/grafana:13.2.8
+    profiles: ["obs"]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
 
 volumes:
-  minio-data:
-  loki-data:
   prometheus-data:
+  loki-data:
   grafana-data:

@@ -1,6 +1,6 @@
 # Makefile for Agent Architecture
 
-.PHONY: help install test test-fast e2e lint typecheck format build docker-build docker-push deploy-dev deploy-prod clean adr ci
+.PHONY: help install test test-fast e2e lint typecheck format build docker-build docker-push deploy-dev deploy-prod clean adr ci up demo up-obs down logs ps incident entregas ultima-entrega clean-local
 
 # Default target
 help:
@@ -17,6 +17,15 @@ help:
 	@echo "  docker-push   - Push para registry"
 	@echo "  deploy-dev    - Deploy no cluster dev (microk8s)"
 	@echo "  deploy-prod   - Deploy no cluster prod (exige KUBECONFIG)"
+	@echo ""
+	@echo "Local (docker compose, sem cluster e sem credencial):"
+	@echo "  up            - Sobe pipeline completo (ingest + 4 agentes)"
+	@echo "  demo          - Sobe + envia incidente e colhe entrega local"
+	@echo "  up-obs        - Sobe também Prometheus/Grafana/Loki"
+	@echo "  incident      - Envia incidente: make incident MSG='...'"
+	@echo "  entregas      - Lista entregas locais (sink)"
+	@echo "  logs / ps / down / clean-local"
+	@echo ""
 	@echo "  clean         - Remove artefatos de build"
 	@echo "  adr           - Lista ADRs"
 
@@ -137,6 +146,90 @@ docker-push:
 	docker push $(REGISTRY)/agent-triador:$(TAG)
 	docker push $(REGISTRY)/agent-especialista:$(TAG)
 	docker push $(REGISTRY)/agent-handoff:$(TAG)
+
+# ===================== Ambiente local (docker compose) =====================
+# Caminho único para qualquer pessoa rodar o pipeline completo na própria
+# máquina: sem credencial, sem cluster, sem configuração prévia.
+#
+#   make up       pipeline (ingest, 4 agentes)
+#   make demo     pipeline + colheita local de entregas (Google Chat e Discord
+#                 apontam para o sink; nada de webhook real é necessário)
+#   make up-obs   pipeline + Prometheus/Grafana/Loki
+#   make logs     acompanha os logs de todos os serviços
+#   make down     derruba (os dados em ./data ficam)
+#   make clean-local  derruba e apaga ./data e os volumes
+COMPOSE ?= docker compose
+# O .env é opcional; `docker compose --env-file .env` falharia sem o arquivo.
+COMPOSE_ENV = $(wildcard .env)
+
+# UID/GID do host: o sink grava as entregas com o dono certo, senão o
+# arquivo sai root:root e `make ultima-entrega` falha com Permission denied.
+export LOCAL_UID = $(shell id -u)
+export LOCAL_GID = $(shell id -g)
+
+local-env:
+	@mkdir -p data/in data/out data/.state data/out/entregas
+	@if [ ! -f .env ]; then \
+		cp .env.example .env; \
+		echo "criei .env a partir do .env.example (tudo vazio = funciona no demo)"; \
+	fi
+	@chmod 777 data data/in data/out data/.state 2>/dev/null || true
+
+up: local-env
+	$(COMPOSE) $(if $(COMPOSE_ENV),--env-file .env,) up -d --remove-orphans
+	@echo ""
+	@echo "pipeline no ar. Envie um incidente:"
+	@echo "  make incident MSG='ERROR - senha=x\\nDAG etl_clientes task load failed'"
+	@echo "  http://127.0.0.1:8081/ingest (use --data-binary @arquivo.txt)"
+
+# CANAIS do demo: google_chat + discord. Explícito porque o .env gerado a
+# partir do .env.example já traz CANAIS=google_chat e venceria o default.
+DEMO_CANAIS ?= google_chat,discord
+
+demo: local-env
+	CANAIS=$(DEMO_CANAIS) $(COMPOSE) $(if $(COMPOSE_ENV),--env-file .env,) --profile demo up -d --remove-orphans
+	@sleep 2
+	@$(MAKE) --no-print-directory incident MSG='ERROR - senha=segredo token=abc\nDAG etl_clientes task load failed\nScheduler heartbeat missed'
+	@echo ""
+	@echo "demo rodando. Entrega local em data/out/entregas/ (make entregas)"
+
+up-obs: local-env
+	$(COMPOSE) $(if $(COMPOSE_ENV),--env-file .env,) --profile demo --profile obs up -d --remove-orphans
+	@echo "Grafana: http://127.0.0.1:3000 (admin/admin) | Prometheus: http://127.0.0.1:9090"
+
+down:
+	$(COMPOSE) $(if $(COMPOSE_ENV),--env-file .env,) --profile demo --profile obs down
+
+logs:
+	$(COMPOSE) $(if $(COMPOSE_ENV),--env-file .env,) --profile demo logs -f --tail=50
+
+ps:
+	$(COMPOSE) $(if $(COMPOSE_ENV),--env-file .env,) --profile demo --profile obs ps
+
+# Envia um incidente pela porta de entrada HTTP.
+incident:
+	@test -n "$(MSG)" || { echo "use: make incident MSG='texto do incidente'"; exit 1; }
+	@TOKEN=$$(grep -E '^INGEST_AUTH_TOKEN=' .env 2>/dev/null | cut -d= -f2-); \
+	if [ -n "$$TOKEN" ] && [ "$$TOKEN" != '""' ]; then \
+		printf '%s' "$$(printf '$(MSG)')" | curl -sf -X POST http://127.0.0.1:8081/ingest \
+			-H "Authorization: Bearer $$TOKEN" -H 'Content-Type: text/plain' --data-binary @- ; \
+	else \
+		printf '%s' "$$(printf '$(MSG)')" | curl -sf -X POST http://127.0.0.1:8081/ingest \
+			-H 'Content-Type: text/plain' --data-binary @- ; \
+	fi
+	@echo ""
+
+# O que o sink recebeu (canal local de demonstração).
+entregas:
+	@curl -sf http://127.0.0.1:8099/entregas || echo "sink não está no ar: use 'make demo'"
+
+# Mostra a entrega mais recente de forma legível.
+ultima-entrega:
+	@ls -t data/out/entregas/*.json 2>/dev/null | head -1 | xargs -r cat
+
+clean-local:
+	$(COMPOSE) $(if $(COMPOSE_ENV),--env-file .env,) --profile demo --profile obs down -v
+	rm -rf data
 
 # ===================== Kubernetes =====================
 deploy-dev:

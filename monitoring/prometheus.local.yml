@@ -1,0 +1,43 @@
+# Prometheus do ambiente local (docker compose), não do cluster.
+#
+# O monitoring/prometheus.yml usa `kubernetes_sd_configs` (descoberta de pods),
+# que não faz sentido fora do k8s. Aqui cada agente é um serviço do compose com
+# nome DNS estável, então scrape estático resolve e é o que funciona sem
+# montar service discovery nenhum.
+#
+# Só o perfil "obs" usa este arquivo (`make up-obs`).
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Os watchers servem /metrics via agent_shared.health na HEALTH_PORT (8080).
+  # O ingest (8081) só serve /health, por isso não está aqui.
+  - job_name: agent-redator
+    static_configs:
+      - targets: ["redator:8080"]
+        labels:
+          agent: redator
+
+  - job_name: agent-triador
+    static_configs:
+      - targets: ["triador:8080"]
+        labels:
+          agent: triador
+
+  - job_name: agent-especialista
+    static_configs:
+      - targets: ["especialista:8080"]
+        labels:
+          agent: especialista
+
+  - job_name: agent-handoff
+    static_configs:
+      - targets: ["handoff:8080"]
+        labels:
+          agent: handoff
