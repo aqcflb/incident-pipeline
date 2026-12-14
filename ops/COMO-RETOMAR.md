@@ -25,15 +25,32 @@ Esperado: nó `zoio` Ready e 4 pods `1/1 Running`
 
 ### Se algum pod ficar em `ErrImagePull` / `ImagePullBackOff`
 
-O registry local é um container Docker chamado `incident-registry`
-(`localhost:5000`). Ele sobe junto com o Docker se o Docker subir no boot:
+**Causa real observada no reboot de 11→14/dez:** o serviço `docker` está
+`disabled` (não sobe no boot), então o registry `localhost:5000` não existe e
+todos os pods ficam em `ImagePullBackOff`. Sequência completa de recuperação:
 
 ```bash
-docker ps --filter name=incident-registry
-# se estiver parado:
-docker start incident-registry
-# e force o pull de novo:
+# 1. Docker (está disabled: precisa de start manual)
+sudo systemctl start docker
+docker ps --filter name=incident-registry   # sobe sozinho pelo restart policy
+
+# 2. O microk8s cai quando o Docker estava fora — reinicie
+sudo microk8s start
+microk8s status --wait-ready
+
+# 3. Confirme que as imagens sobreviveram (ficam no volume do registry)
+curl -s http://localhost:5000/v2/_catalog
+
+# 4. Force o pull nos pods parados
 microk8s kubectl -n agent-system rollout restart deploy
+```
+
+Se `/_catalog` vier vazio, o volume do registry se perdeu: republique as
+imagens com o bloco abaixo.
+
+Para não repetir o problema:
+```bash
+sudo systemctl enable docker   # sobe junto com a máquina
 ```
 
 Se o registry foi perdido (disco limpo), republique as imagens:
