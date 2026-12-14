@@ -106,30 +106,44 @@ Nenhum desses três é bloqueio para o uso atual (um agente por etapa, cluster �
 
 ### Pré-requisitos
 
-- Python 3.11+
-- Docker + Docker Compose
-- kubectl + microk8s (k8s local; `microk8s status` para checar)
-- kustomize
+Só para rodar o pipeline local: **Docker + Docker Compose**.
+Para o cluster, também: kubectl + microk8s e kustomize (ou Helm).
 
-### Desenvolvimento Local
+### Desenvolvimento Local (recomendado)
+
+Um caminho, sem cluster e sem credencial. Funciona em máquina limpa.
 
 ```bash
-# 1. Clone e instale dependências
 git clone git@github.com:iamcflb/incident-pipeline.git
 cd incident-pipeline
-make install
 
-# 2. Rode testes
-make test          # testes unitários e integração
-make lint          # Ruff
-make typecheck     # MyPy
-
-# 3. Pipeline local (arquivos em /tmp)
-make run-pipeline
-
-# 4. Stack completa (MinIO + Loki + Prometheus + Grafana + agentes)
-docker compose --profile agents up -d
+make up      # pipeline completo: ingest + redator + triador + especialista + handoff
+make demo    # sobe + envia um incidente + colhe a entrega local
 ```
+
+Em ~10s os artefatos aparecem em `data/out/` e a entrega em
+`data/out/entregas/`:
+
+```bash
+make entregas          # o que o sink recebeu
+make ultima-entrega    # última entrega legível
+make logs              # logs de todos os serviços
+```
+
+O default entrega num **sink local** (porta 8099), então funciona sem webhook.
+Para entregar no Google Chat ou Discord de verdade, basta preencher a URL no
+`.env` — ver [ambiente-local-docker-compose.md](docs/operacao/ambiente-local-docker-compose.md).
+
+Testes e qualidade:
+
+```bash
+make test-fast     # 206 testes, ~13s
+make lint && make typecheck
+make e2e           # pipeline real: ingest HTTP -> 4 watchers -> entrega
+```
+
+Observabilidade (opcional): `make up-obs` sobe Prometheus e Grafana, com
+dashboard pronto em <http://127.0.0.1:3000>.
 
 ### Deploy no Kubernetes (microk8s)
 
@@ -202,7 +216,7 @@ troubleshooting — veja **[docs/guia-de-uso.md](docs/guia-de-uso.md)**.
 Resumo do caminho mais curto:
 
 ```bash
-make run-pipeline    # pipeline completo local, sem cluster
+make demo            # pipeline completo, entrega local, sem cluster e sem credencial
 
 # ou, no cluster:
 kubectl -n agent-system exec deploy/agent-redator -c redator -- \
@@ -371,10 +385,14 @@ sem Slack.
 # 2. Use a URL gerada:
 export GOOGLE_CHAT_WEBHOOK_URL='https://chat.googleapis.com/v1/spaces/AAA/messages?key=K&token=T'
 
-# 3. Teste ponta a ponta
-make run-pipeline CANAIS=google_chat
-#   ou, direto:
+# 3. Teste ponta a ponta no ambiente local
+#    (preencha GOOGLE_CHAT_WEBHOOK_URL no .env e rode `make demo`)
+make demo
+#   ou, direto num arquivo já classificado:
 python3 -m handoff /tmp/limpo.classificacao.json --canais google_chat
+
+# Discord: mesma ideia, com DISCORD_WEBHOOK_URL no .env
+#   (Server Settings -> Integrations -> Webhooks)
 ```
 
 No k8s o valor vem do secret `agent-secrets`, chave `google-chat-webhook-url`
