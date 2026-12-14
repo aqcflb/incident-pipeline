@@ -142,13 +142,29 @@ Os incidentes que estavam em backoff são entregues automaticamente.
 > **Cuidado:** `kubectl apply -k k8s/overlays/dev` regenera esse secret com
 > valor **vazio** e apaga o webhook. Depois de qualquer `apply`, reaplique a URL.
 
-### Aviso sobre um `kubectl apply` fantasma
+### O `kubectl apply` que caía no cluster ERRADO (resolvido)
 
 Durante o desligamento, um `git push` emitiu erros de `kubectl apply` no
 stderr **sem ter sido chamado pelo comando**. A mensagem era
-`spec.selector: field is immutable`, e a origem não foi identificada (sem git
-hooks, sem alias, sem processo em background, não reproduz no `git push
---dry-run`).
+`spec.selector: field is immutable`.
+
+**Causa encontrada em 14/dez:** o `kubectl` do PATH aponta para
+`k3d-theseed-k8s` (contexto `geoflow`, de **outro projeto**), e esse cluster
+tem um namespace `agent-system` **próprio**, com deployments de 40 dias e
+manifesto antigo. Todo `apply -k` deste repo caía lá. Não era fantasma: era o
+alvo errado.
+
+Confirme sempre antes de aplicar:
+
+```bash
+microk8s kubectl config current-context   # deve ser: microk8s
+kubectl config current-context           # NÃO use este: k3d-theseed-k8s
+```
+
+O Makefile agora usa `KUBECTL ?= microk8s kubectl` e tem o alvo
+`checar-contexto`, que aborta se o contexto não for `microk8s`. Ele roda antes
+de `deploy-dev`, `deploy-prod`, `diff-*`, `undeploy-*` e do padrão `deploy-%`.
+Para aplicar em outro cluster de propósito, passe `KUBECTL_CONTEXT=` vazio.
 
 O cluster ficou íntegro (4 pods Running, selectors corretos), mas o incidente
 **zerou o secret** — como o webhook já estava vazio, não houve perda. Se isso
@@ -199,10 +215,17 @@ Estado deste ambiente:
 - **Secret vazio.** É o único bloqueio real: sem webhook/LLM configurado, o
   handoff fica em backoff e o especialista usa o fallback estático (§2 e
   `incident_pipeline_cli.py set-llm`).
-- **Imagens desatualizadas** até repor com `make docker-build` (§1.1).
-- **Tag `v1.0.0-beta.1`** ainda não publicada. Publicá-la agora dispara o CI de
-  release (testes → build → `deploy-prod`); com o secret vazio, prod fica em
-  backoff, mas sem perder incidente.
+- **CI não implanta.** Os jobs `deploy-dev` e `deploy-prod` aparecem **verdes
+  mas são pulados**: sem `KUBECONFIG_DEV`/`KUBECONFIG_PROD` nos secrets do
+  repositório, os passos `Set up kubectl`, `Deploy` e `Wait for rollout` são
+  skipped. Push no `main` **não** atualiza o cluster; a implantação é manual:
+  `make docker-build && make docker-push && make deploy-dev` (§1.1).
+- **Pacotes do GHCR são privados.** O push funciona, mas o cluster só puxa de
+  `localhost:5000`. Para usar GHCR, crie um `imagePullSecret`.
+- **Tag `v1.0.0-beta.1` publicada** (14/dez), com imagens
+  `ghcr.io/iamcflb/incident-pipeline/agent-*:1.0.0-beta.1` e
+  `:v1.0.0-beta.1`. O cluster roda o mesmo código (só o CI mudou depois do
+  deploy).
 - **Candidatos da v1.0.0:** B-12 (cobertura 50–73% → 80%), B-14 (política de
   dados para LLM externo), B-15 (timeout do cliente LLM), B-18 (um único
   caminho de deploy) e B-19 (ServiceMonitor + smoke de scrape).
