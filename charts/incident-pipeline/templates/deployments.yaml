@@ -16,6 +16,10 @@ spec:
       app: agent-redator
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
       labels:
         {{- include "incident-pipeline.labels" . | nindent 8 }}
         app: agent-redator
@@ -112,6 +116,10 @@ spec:
       app: agent-triador
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
       labels:
         {{- include "incident-pipeline.labels" . | nindent 8 }}
         app: agent-triador
@@ -206,6 +214,10 @@ spec:
       app: agent-especialista
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
       labels:
         {{- include "incident-pipeline.labels" . | nindent 8 }}
         app: agent-especialista
@@ -318,6 +330,10 @@ spec:
       app: agent-handoff
   template:
     metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
       labels:
         {{- include "incident-pipeline.labels" . | nindent 8 }}
         app: agent-handoff

@@ -39,6 +39,23 @@ class TestHelmChart:
         # Apenas agent-redator monta subPath: in nos deployments dos 4 agentes
         assert deployments.count("subPath: in") == 1
 
+    def test_pods_tem_anotacoes_de_scrape(self):
+        """Sem `prometheus.io/scrape` o /metrics nunca é coletado (regressão B-10).
+
+        Vale para os 4 watchers. O ingest expõe só /health, então anotá-lo
+        faria o Prometheus scrapear um 404.
+        """
+        deployments = (TEMPLATES / "deployments.yaml").read_text(encoding="utf-8")
+        ingest = (TEMPLATES / "ingest.yaml").read_text(encoding="utf-8")
+        assert deployments.count("prometheus.io/scrape") == 4
+        assert "prometheus.io/scrape" not in ingest
+
+    def test_ingest_ligado_por_padrao(self):
+        """A porta de entrada não pode depender de `--set ingest.enabled=true`."""
+        values = (CHART / "values.yaml").read_text(encoding="utf-8")
+        bloco = values.split("ingest:", 1)[1].split("\nmetrics:", 1)[0]
+        assert "enabled: true" in bloco, "ingest deve vir ligado por padrão"
+
     def test_helm_lint_e_template_quando_disponivel(self):
         helm = shutil.which("helm")
         if not helm:
