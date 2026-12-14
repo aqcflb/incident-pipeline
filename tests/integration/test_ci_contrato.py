@@ -114,12 +114,29 @@ def test_triggers_casam_com_os_ambientes(workflow):
 
 
 def test_matriz_de_deploy_mapeia_ambiente_overlay_e_secret(workflow):
-    """Cada ambiente precisa do overlay certo e do secret certo."""
-    import yaml
+    """Cada ambiente precisa do overlay certo e do secret certo.
 
-    dados = yaml.safe_load(workflow)
-    include = dados["jobs"]["deploy"]["strategy"]["matrix"]["include"]
-    por_ambiente = {m["ambiente"]: m for m in include}
+    Sem PyYAML (o CI não instala; estes testes são stdlib de propósito).
+    Cada item da matriz em YAML é um bloco "ambiente: X" seguido de
+    "overlay:", "kubeconfig:" e "imagem:".
+    """
+    # `workflow.index("include:")` casaria o primeiro `include` do arquivo (do
+    # helm, por exemplo). Ancora no job de deploy.
+    inicio = workflow.index("  deploy:")
+    trecho = workflow[inicio : workflow.index("    steps:", inicio)]
+    trecho = trecho[trecho.index("include:") :]
+
+    # O split consome o "- ambiente: <valor>", então o valor vem do grupo do
+    # split e os demais campos do bloco.
+    itens = []
+    partes = re.split(r"^\s+-\s+ambiente:\s*(\S+)", trecho, flags=re.MULTILINE)
+    for valor, bloco in zip(partes[1::2], partes[2::2]):
+        campos = dict(
+            re.findall(r"^\s+(overlay|kubeconfig|imagem):\s*(\S+)", bloco, re.MULTILINE)
+        )
+        campos["ambiente"] = valor
+        itens.append(campos)
+    por_ambiente = {item["ambiente"]: item for item in itens}
 
     assert set(por_ambiente) == set(AMBIENTES.values()), (
         f"ambientes divergentes: {sorted(por_ambiente)}"
