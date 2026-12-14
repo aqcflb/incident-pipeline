@@ -202,8 +202,15 @@ Meta: 80% nos quatro agentes.
 ## Ciclo v1.0.0 — candidatos
 
 Base: o beta.1 fechou a lacuna que impedia alguém de fora de alimentar o
-pipeline (ingest + Services + scrape no kustomize). O que segue é o que
-diferencia "roda no meu cluster" de "opera em produção".
+pipeline (ingest + Services + scrape no kustomize) e entregou o ambiente local
+(`make demo`, sem credencial). O que segue é o que diferencia "roda no meu
+cluster" de "opera em produção".
+
+**Evidência nova (beta.1):** nesta rodada, *todos* os bugs de configuração
+nasceram da divergência Helm x kustomize — LLM (`LLM_BASE_URL`,
+`OPENAI_API_KEY`), `PADROES_CUSTOMIZADOS`, `PALAVRAS_CHAVE_PATH`,
+`RETENTION_DAYS`, `DISCORD_WEBHOOK_URL`, ingest e Services existindo só de um
+lado. Isso promove **B-18** de "candidato" para o primeiro item de P0.
 
 ### P0 — sem isso, não é 1.0
 
@@ -217,9 +224,15 @@ diferencia "roda no meu cluster" de "opera em produção".
   auditar a origem da análise.
 - **B-15 · Timeout explícito no cliente LLM.** O default do SDK (10 min) trava
   a fila; precisa de limite curto + uma tentativa + fallback.
-- **Gestão de secret que não zera.** Hoje `kubectl apply -k` regenera o Secret
-  vazio e apaga o webhook. Enquanto isso existir, todo deploy é um incidente
-  esperando acontecer.
+- **B-21 · Gestão de secret que não zera.** Hoje `kubectl apply -k` regenera
+  o Secret vazio e apaga o webhook. Enquanto isso existir, todo deploy é um
+  incidente esperando acontecer. Opções: `secretGenerator` fora do overlay de
+  prod, `hash` desligado com `SealedSecret`, ou um `doctor` que falha o apply
+  quando o secret está vazio.
+- **B-22 · Paridade de canais entre k8s e compose.** Hoje o compose entrega em
+  Google Chat e Discord por padrão (sink local); o cluster tem `CANAIS` fixo em
+  `google_chat` e o Discord exige preencher o secret à mão. Alinhar o default e
+  documentar o caminho único.
 
 ### P1 — observabilidade e operação
 
@@ -227,12 +240,21 @@ diferencia "roda no meu cluster" de "opera em produção".
   `retry_pending > 0` por N minutos).
 - **B-19 · ServiceMonitor ligado e Smoke test no cluster.** O chart já tem o
   template; falta ligar por padrão e validar em CI que as métricas são
-  realmente coletadas (hoje o e2e valida `/health`, não o scrape).
+  realmente coletadas. No local isso está provado: `make up-obs` mostra 5
+  targets `up` e o dashboard com dados. No cluster, o `ServiceMonitor` segue
+  `enabled: false` e o Prometheus do repo depende de anotações nos pods (que o
+  beta.1 adicionou).
 - **B-20 · `doctor` dentro do cluster.** O CLI roda na máquina do operador; um
   Job/CronJob de preflight detectaria secret vazio e canal quebrado sem
   `kubectl exec`.
 - **B-17 · Configuração centralizada** (`pipeline-config`: ConfigMap + Secret),
   pré-requisito do item acima.
+- **B-23 · Dashboard por métrica real.** O dashboard anterior pedia métricas
+  que não existem (`agent_pipeline_duration_seconds_bucket`,
+  `agent_redator_redactions_total`, `agent_handoff_sent_total`,
+  `kube_pod_info`) e mostrava "No data". Agora usa as 5 métricas reais; falta
+  instrumentar as que seriam úteis (latência por etapa, taxa de entrega por
+  canal, classificações por domínio) no código, não só no painel.
 - **B-12 · Cobertura 50–73% → 80%** nos `main.py` dos agentes.
 
 ### P2 — escala e volume
