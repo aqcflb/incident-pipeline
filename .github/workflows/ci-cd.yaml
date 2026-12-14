@@ -277,10 +277,14 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ github.repository }}/agent-${{ matrix.agent }}
           tags: |
             type=ref,event=branch
-            type=sha,prefix={{branch}}-
+            # `{{branch}}` é vazio em push de tag, e o metadata-action produz
+            # "-5e947f8" — referência de imagem inválida, que derrubou o build
+            # do release v1.0.0-beta.1. Restrito a push de branch.
+            type=sha,prefix={{branch}}-,enable=${{ github.ref_type == 'branch' }}
             type=raw,value=latest,enable={{is_default_branch}}
-            # `v1.0.0-beta-1` e `1.0.0-beta-1` apontam para a mesma imagem;
-            # deploy-prod usa ${{ github.ref_name }} (a forma com `v`).
+            # Em push de tag, publica a versão versionada. `deploy-prod` usa
+            # ${{ github.ref_name }}; `pattern={{version}}` gera 1.0.0-beta.1
+            # (forma canônica em minúsculas, sem o `v`).
             type=ref,event=tag
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
