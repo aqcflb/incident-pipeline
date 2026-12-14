@@ -294,6 +294,35 @@ def _cmd_check_sources(args: argparse.Namespace) -> int:
     return 0 if all(c.ok for c in checks) else 1
 
 
+def resolver_secret(kubectl_bin: str, namespace: str, secret: str) -> tuple[str, str | None]:
+    """Resolve o nome real do Secret quando `secret == "auto"`.
+
+    O secretGenerator do kustomize adiciona um sufixo de hash ao nome
+    (`agent-secrets` -> `agent-secrets-ck8hc7hm5c`). Usar o nome literal em
+    deploy kustomize falha com NotFound, então o CLI descobre o nome no cluster.
+
+    Devolve (nome_resolvido, erro). Em caso de falha, mantém o literal
+    `agent-secrets` e devolve a mensagem para o chamador reportar.
+    """
+    if secret and secret != "auto":
+        return secret, None
+
+    proc = _run_kubectl(
+        kubectl_bin,
+        ["-n", namespace, "get", "secrets", "-o", "jsonpath={.items[*].metadata.name}"],
+    )
+    if proc.returncode != 0:
+        return "agent-secrets", proc.stderr.strip() or "não foi possível listar secrets"
+
+    todos = proc.stdout.split()
+    candidatos = [n for n in todos if n == "agent-secrets" or n.startswith("agent-secrets-")]
+    if not candidatos:
+        return "agent-secrets", f"nenhum secret 'agent-secrets*' no namespace {namespace}"
+    # Preferência: o nome exato, senão o primeiro com sufixo.
+    exato = [n for n in candidatos if n == "agent-secrets"]
+    return (exato or candidatos)[0], None
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     falhas = 0
 
@@ -380,13 +409,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--namespace",
-        default=os.getenv("IP_NAMESPACE", "incident-pipeline"),
-        help="Namespace do pipeline (default: incident-pipeline).",
+        default=os.getenv("IP_NAMESPACE", "agent-system"),
+        help=(
+            "Namespace do pipeline (default: agent-system). Env: IP_NAMESPACE. "
+            "O default acompanha k8s/base/namespace.yaml; use --namespace para "
+            "outro ambiente."
+        ),
     )
     parser.add_argument(
         "--secret",
-        default=os.getenv("IP_SECRET", "agent-secrets"),
-        help="Nome do Secret (default: agent-secrets).",
+        default=os.getenv("IP_SECRET", "auto"),
+        help=(
+            "Nome do Secret (default: auto). Com 'auto' o nome real é descoberto "
+            "no cluster, porque o kustomize gera sufixo (ex.: "
+            "agent-secrets-ck8hc7hm5c) — usar o nome literal 'agent-secrets' "
+            "falhava com NotFound em deploy kustomize."
+        ),
     )
     parser.add_argument("--timeout", type=float, default=15.0, help="Timeout HTTP em segundos.")
 
@@ -434,6 +472,23 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    # Todo subcomando toca o Secret pelo nome. Resolver "auto" aqui, num único
+    # ponto, evita que cada comando repita a descoberta (e evita regressão de
+    # um deles voltar a usar o nome literal).
+    #
+    # `--dry-run` promete não tocar o cluster: nesse caso a descoberta é
+    # pulada e o nome literal aparece só na mensagem do que seria feito.
+    dry_run = bool(getattr(args, "dry_run", False))
+    if dry_run:
+        args.secret = args.secret if args.secret != "auto" else "agent-secrets"
+    else:
+        args.secret, erro_secret = resolver_secret(args.kubectl, args.namespace, args.secret)
+        if erro_secret:
+            # Não aborta: o `doctor` reporta o problema como check, e os
+            # comandos de escrita falham no patch com a mensagem real.
+            print(f"[aviso] secret não resolvido: {erro_secret}", file=sys.stderr)
+
     return int(args.func(args))
 
 

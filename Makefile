@@ -31,6 +31,14 @@ PYTHON ?= python3
 # antigo (ex.: k3d extinto). KUBECTL=kubectl força o binário do PATH.
 KUBECTL ?= kubectl
 
+# Registry e tag das imagens de dev. O overlay dev aponta para
+# localhost:5000 (`k8s/overlays/dev/kustomization.yaml`); o addon `registry`
+# do microk8s usa 32000. Ops/COMO-RETOMAR.md documenta o 5000 como o caminho
+# deste ambiente — mantido como default para `make docker-build` e
+# `make docker-push` casarem com o que o cluster puxa.
+REGISTRY ?= localhost:5000
+TAG ?= dev
+
 # ===================== Installation =====================
 install:
 	@echo "Installing shared library..."
@@ -101,19 +109,28 @@ format:
 	ruff format shared/src agents/*/src agents/*/tests
 
 # ===================== Docker =====================
+# Contexto na RAIZ: os Dockerfiles fazem `COPY shared ./shared/` (a lib comum
+# fica fora de agents/<x>). Com context ./agents/<x> o build falha em
+# "COPY shared: not found" — o mesmo bug que o CI já tinha e corrigiu.
+#
+# `--load` carrega a imagem no Docker local; multi-arch com `--load` não é
+# suportado, então o default é a arquitetura do host. Para publicar multi-arch,
+# use `make docker-build PLATFORMS=linux/amd64,linux/arm64` com --push.
+PLATFORMS ?= local
+BUILDX_FLAGS = $(if $(filter local,$(PLATFORMS)),--load,--platform $(PLATFORMS))
+
 docker-build:
-	docker buildx build --platform linux/amd64,linux/arm64 \
-		-t agent-redator:latest ./agents/redator
-	docker buildx build --platform linux/amd64,linux/arm64 \
-		-t agent-triador:latest ./agents/triador
-	docker buildx build --platform linux/amd64,linux/arm64 \
-		-t agent-especialista:latest ./agents/especialista
-	docker buildx build --platform linux/amd64,linux/arm64 \
-		-t agent-handoff:latest ./agents/handoff
+	@for a in redator triador especialista handoff; do \
+		echo "==> agent-$$a"; \
+		docker buildx build $(BUILDX_FLAGS) \
+			-f agents/$$a/Dockerfile \
+			-t $(REGISTRY)/agent-$$a:$(TAG) . || exit 1; \
+	done
 
 docker-build-%:
-	docker buildx build --platform linux/amd64,linux/arm64 \
-		-t agent-$*:latest ./agents/$*
+	docker buildx build $(BUILDX_FLAGS) \
+		-f agents/$*/Dockerfile \
+		-t $(REGISTRY)/agent-$*:$(TAG) .
 
 docker-push:
 	docker push $(REGISTRY)/agent-redator:$(TAG)

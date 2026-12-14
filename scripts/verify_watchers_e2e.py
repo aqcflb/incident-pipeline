@@ -67,6 +67,19 @@ def _porta_livre() -> int:
         return s.getsockname()[1]
 
 
+def _postar_ingest(porta: int, rota: str, corpo: bytes, content_type: str, token: str) -> int:
+    import urllib.request
+
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{porta}{rota}",
+        data=corpo,
+        method="POST",
+        headers={"Content-Type": content_type, "Authorization": f"Bearer {token}"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return r.status
+
+
 def ambiente(agente: str, porta: int, webhook: str) -> dict:
     env = dict(os.environ)
     env.update(
@@ -119,25 +132,70 @@ def main() -> int:
             )
     print(f"watchers iniciados: {[p.pid for p in procs]}")
 
+    # Ingest HTTP real: é a porta de entrada do produto no cluster. Fica em
+    # processo separado (`python -m redator.ingest`) e escreve em ENTRADA.
+    token_ingest = "token-e2e"
+    porta_ingest = 8094
+    env_ingest = dict(os.environ)
+    env_ingest.update(
+        {
+            "PYTHONPATH": os.pathsep.join(
+                [str(RAIZ / "shared" / "src"), str(RAIZ / "agents" / "redator" / "src")]
+            ),
+            "INPUT_PATH": str(ENTRADA),
+            "INGEST_PORT": str(porta_ingest),
+            "INGEST_HOST": "127.0.0.1",
+            "INGEST_AUTH_TOKEN": token_ingest,
+            "PYTHONUNBUFFERED": "1",
+        }
+    )
+    with open(TRABALHO / "ingest.log", "w", encoding="utf-8") as log_ingest:
+        proc_ingest = subprocess.Popen(
+            [sys.executable, "-m", "redator.ingest"],
+            env=env_ingest,
+            stdout=log_ingest,
+            stderr=subprocess.STDOUT,
+        )
+    procs.append(proc_ingest)
+    print(f"ingest iniciado: {proc_ingest.pid}")
+
     try:
         esperar(lambda: all(_health(p) for p in (8090, 8091, 8092, 8093)), "4 endpoints /health")
+        esperar(lambda: _health(porta_ingest), "ingest /health")
 
-        bruto = ENTRADA / "bruto_001.txt"
-        bruto.write_text(
-            "ERROR - senha=segredo123 token=abc456\n"
-            "DAG exemplo_dag task task1 failed\n"
-            "Scheduler heartbeat missed\n"
+        # Percurso novo: entra por HTTP, não por arquivo escrito à mão.
+        status = _postar_ingest(
+            porta_ingest,
+            "/ingest",
+            b"ERROR - senha=segredo123 token=abc456\n"
+            b"DAG exemplo_dag task task1 failed\n"
+            b"Scheduler heartbeat missed\n",
+            "text/plain",
+            token_ingest,
+        )
+        assert status == 202, f"ingest respondeu {status}, esperado 202"
+
+        # O ingest nomeia com timestamp + sufixo aleatório: descobre o arquivo.
+        def _brutos_http() -> list[Path]:
+            return sorted(ENTRADA.glob("bruto_http_*.txt"))
+
+        esperar(lambda: len(_brutos_http()) == 1, "arquivo bruto criado pelo ingest")
+        nome_bruto = _brutos_http()[0].name
+        assert "segredo123" in _brutos_http()[0].read_text(), (
+            "o bruto escrito pelo ingest deve preservar o conteúdo original "
+            "(a redação é responsabilidade do Redator)"
         )
 
-        classif = SAIDA / "bruto_001_limpo.classificacao.json"
-        analise = SAIDA / "bruto_001_limpo.classificacao.analise.json"
-        handoff = SAIDA / "bruto_001_limpo.classificacao.handoff.json"
+        classif = SAIDA / f"{nome_bruto.removesuffix('.txt')}_limpo.classificacao.json"
+        analise = SAIDA / f"{nome_bruto.removesuffix('.txt')}_limpo.classificacao.analise.json"
+        handoff = SAIDA / f"{nome_bruto.removesuffix('.txt')}_limpo.classificacao.handoff.json"
+        limpo_path = SAIDA / f"{nome_bruto.removesuffix('.txt')}_limpo.txt"
 
         esperar(classif.exists, "classificação gerada")
         esperar(analise.exists, "análise do especialista gerada")
         esperar(handoff.exists, "handoff gerado")
 
-        limpo = (SAIDA / "bruto_001_limpo.txt").read_text()
+        limpo = limpo_path.read_text()
         assert "segredo123" not in limpo and "abc456" not in limpo, "segredos não redatados"
 
         payload = json.loads(handoff.read_text())
@@ -154,6 +212,15 @@ def main() -> int:
         assert "conteúdo não disponível" not in payload.get("descricao", ""), (
             "handoff não carregou conteúdo limpo do record sidecar"
         )
+
+        # Auth: sem o Bearer o ingest precisa recusar (401), senão qualquer um
+        # no cluster injeta incidentes.
+        try:
+            _postar_ingest(porta_ingest, "/ingest", b"x", "text/plain", "token-errado")
+            raise SystemExit("ingest aceitou token inválido")
+        except Exception as e:  # noqa: BLE001 - HTTPError é o sucesso esperado
+            assert "401" in str(e), f"esperado HTTP 401, obtido: {e}"
+        print("  ok: ingest recusa token inválido (401)")
 
         # Idempotência: nada deve ser reprocessado nas próximas varreduras.
         antes = {p.name: p.stat().st_mtime_ns for p in SAIDA.glob("*.json")}
