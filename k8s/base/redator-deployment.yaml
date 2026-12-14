@@ -13,6 +13,13 @@ spec:
       app: agent-redator
   template:
     metadata:
+      # O Prometheus em monitoring/prometheus.yml filtra por estas
+      # anotações (role: pod). Sem elas o pod é descoberto e descartado:
+      # /metrics existia no código mas nunca era coletado.
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
       labels:
         app: agent-redator
         component: redator
@@ -47,6 +54,30 @@ spec:
               value: "/data/.state"
             - name: HEALTH_PORT
               value: "8080"
+            # Retenção dos artefatos do diretório observado. Default 0 =
+            # nunca poda (seguro). Com o PVC em 5Gi e sem poda, os arquivos
+            # de /data/out crescem indefinidamente.
+            - name: RETENTION_DAYS
+              valueFrom:
+                configMapKeyRef:
+                  name: agent-config
+                  key: retention-days
+                  optional: true
+            # Padrões de redação customizados (PADROES_CUSTOMIZADOS inline ou
+            # caminho de arquivo). Lidos pelo watcher desde a v0.2.0 e nunca
+            # declarados no manifest: a feature era inalcançável em produção.
+            - name: PADROES_CUSTOMIZADOS
+              valueFrom:
+                configMapKeyRef:
+                  name: agent-config
+                  key: padroes-customizados
+                  optional: true
+            - name: PADROES_CUSTOMIZADOS_PATH
+              valueFrom:
+                configMapKeyRef:
+                  name: agent-config
+                  key: padroes-customizados-path
+                  optional: true
             - name: S3_BUCKET
               valueFrom:
                 configMapKeyRef:

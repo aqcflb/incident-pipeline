@@ -73,6 +73,21 @@ def processar(classif_path: Path) -> None:
     agente.processar(classif_path, analise if analise.exists() else None)
 
 
+def _retention_days() -> float:
+    """Dias de retenção dos artefatos no diretório observado.
+
+    `retention_days=0` desliga a poda (default seguro: nunca apaga nada sem
+    configuração explícita). `RETENTION_DAYS` é lida aqui porque o parâmetro
+    existia em `rodar_watcher` mas nunca era passado por nenhum watcher — ou
+    seja, a retenção do PVC não tinha como ser ligada em produção.
+    """
+    try:
+        return float(os.getenv("RETENTION_DAYS", "0"))
+    except ValueError:
+        logger.warning("RETENTION_DAYS inválido; retenção desligada")
+        return 0.0
+
+
 def main() -> None:
     rodar_watcher(
         agent_name="handoff",
@@ -82,6 +97,7 @@ def main() -> None:
         estado_path=STATE_DIR / "processed-handoff.json",
         deve_processar=deve_processar,
         porta_health=int(os.getenv("HEALTH_PORT", "8080")),
+        retention_days=_retention_days(),
         logger=logger,
     )
 
