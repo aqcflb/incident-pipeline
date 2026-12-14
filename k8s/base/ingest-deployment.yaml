@@ -42,7 +42,10 @@ spec:
         - name: ingest
           # A mesma imagem do Redator: `python -m redator.ingest` já está lá.
           image: agent-redator:dev
-          imagePullPolicy: IfNotPresent
+          # Tag `dev` é mutável: IfNotPresent faz o nó reaproveitar
+          # imagem em cache e rodar código antigo. O overlay dev também
+          # força Always nos 4 agentes; aqui vale a mesma regra.
+          imagePullPolicy: Always
           command: ["python", "-m", "redator.ingest"]
           securityContext:
             allowPrivilegeEscalation: false

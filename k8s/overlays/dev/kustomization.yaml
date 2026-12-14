@@ -73,6 +73,9 @@ configMapGenerator:
   - loki-url=http://loki.monitoring:3100
   - jira-project-key=INC
 images:
+- name: agent-ingest
+  newName: localhost:5000/agent-redator
+  newTag: dev
 - name: agent-redator
   newName: localhost:5000/agent-redator
   newTag: dev

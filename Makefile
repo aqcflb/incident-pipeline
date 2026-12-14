@@ -1,6 +1,6 @@
 # Makefile for Agent Architecture
 
-.PHONY: help install test test-fast e2e lint typecheck format build docker-build docker-push deploy-dev deploy-prod clean adr ci up demo up-obs down logs ps incident entregas ultima-entrega clean-local
+.PHONY: help install test test-fast e2e lint typecheck format build docker-build docker-push deploy-dev deploy-prod clean adr ci up demo up-obs down logs ps incident entregas ultima-entrega clean-local checar-contexto
 
 # Default target
 help:
@@ -36,9 +36,30 @@ ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 PYTHONPATH := $(ROOT)shared/src:$(ROOT)agents/redator/src:$(ROOT)agents/triador/src:$(ROOT)agents/especialista/src:$(ROOT)agents/handoff/src
 export PYTHONPATH
 PYTHON ?= python3
-# O cluster é microk8s; o kubectl do sistema pode apontar para um contexto
-# antigo (ex.: k3d extinto). KUBECTL=kubectl força o binário do PATH.
-KUBECTL ?= kubectl
+# O cluster é microk8s. O `kubectl` do PATH pode apontar para OUTRO cluster —
+# nesta máquina ele aponta para k3d-theseed-k8s (contexto `geoflow`), que tem um
+# namespace `agent-system` de outro projeto. `make deploy-dev` foi aplicado lá
+# por engano, criando agent-ingest e NetworkPolicies no cluster alheio.
+#
+# Default: `microk8s kubectl`, que é o cluster deste projeto. Para usar outro,
+# passe KUBECTL explicitamente (e confira o contexto ANTES):
+#   KUBECTL="kubectl --context k3d-theseed-k8s" make deploy-dev
+KUBECTL ?= microk8s kubectl
+
+# Recusa aplicar se o contexto atual não for o esperado. Roda antes de qualquer
+# apply/delete; `make deploy-dev KUBECTL=...` continua funcionando com
+# KUBECTL_CONTEXT vazio.
+KUBECTL_CONTEXT ?= microk8s
+
+checar-contexto:
+	@atual=$$($(KUBECTL) config current-context 2>/dev/null || echo '?'); \
+	if [ -n "$(KUBECTL_CONTEXT)" ] && [ "$$atual" != "$(KUBECTL_CONTEXT)" ]; then \
+		echo "ERRO: contexto atual é '$$atual', esperado '$(KUBECTL_CONTEXT)'."; \
+		echo "      Aplicar aqui atingiria o cluster errado. Confira com:"; \
+		echo "        $(KUBECTL) config current-context"; \
+		echo "      Para aplicar mesmo assim: make <alvo> KUBECTL_CONTEXT="; \
+		exit 1; \
+	fi
 
 # Registry e tag das imagens de dev. O overlay dev aponta para
 # localhost:5000 (`k8s/overlays/dev/kustomization.yaml`); o addon `registry`
@@ -232,25 +253,26 @@ clean-local:
 	rm -rf data
 
 # ===================== Kubernetes =====================
-deploy-dev:
+deploy-dev: checar-contexto
 	$(KUBECTL) apply -k k8s/overlays/dev
 
-deploy-prod:
+deploy-prod: checar-contexto
 	$(KUBECTL) apply -k k8s/overlays/prod
 
-deploy-%:
-	kubectl apply -k k8s/overlays/$*
+# Padrão genérico: era ele que usava o `kubectl` do PATH sem checar contexto.
+deploy-%: checar-contexto
+	$(KUBECTL) apply -k k8s/overlays/$*
 
-diff-dev:
+diff-dev: checar-contexto
 	$(KUBECTL) diff -k k8s/overlays/dev
 
-diff-prod:
+diff-prod: checar-contexto
 	$(KUBECTL) diff -k k8s/overlays/prod
 
-undeploy-dev:
+undeploy-dev: checar-contexto
 	$(KUBECTL) delete -k k8s/overlays/dev --ignore-not-found=true
 
-undeploy-prod:
+undeploy-prod: checar-contexto
 	$(KUBECTL) delete -k k8s/overlays/prod --ignore-not-found=true
 
 # ===================== Local Development =====================
