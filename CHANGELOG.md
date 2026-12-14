@@ -6,6 +6,30 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
 
 ## [Não publicado]
 
+### Mudado
+
+- **Branch = ambiente.** `main` → `demo`, e o CI passa a tratar:
+  | Origem | Imagem | Ambiente | Secret |
+  |---|---|---|---|
+  | branch `dev` | `dev-<sha7>` | development | `KUBECONFIG_DEV` |
+  | branch `demo` | `latest` | hml | `KUBECONFIG_HML` |
+  | tag `v*` estável | `<versão>` + `production` | production | `KUBECONFIG_PROD` |
+
+  `production` **só** anda em tag estável: um `v1.0.0-beta.1` publica a versão
+  mas não move o ponteiro de produção. Os três deploys viraram um job
+  parametrizado por ambiente (antes eram três blocos quase idênticos, e a
+  duplicação foi a origem dos bugs de wiring).
+- Novo overlay `k8s/overlays/hml` (2 réplicas, imagem `latest`, `Always`).
+
+### Corrigido
+
+- `flavor: latest=false` no metadata-action. O default (`auto`) publicava
+  `latest` em **qualquer** tag, então um beta movia o ponteiro de demo.
+- Overlays `hml` e `prod` não mapeavam `agent-ingest`, que ficaria com a tag do
+  manifest base em vez da imagem do ambiente.
+- `tests/integration/test_ci_contrato.py`: 9 testes travam o contrato
+  branch→overlay→secret→imagem e os guardas de tag.
+
 - Nada ainda. Próximo ciclo: ver o backlog da v1.0.0 em
   [docs/backlog.md](docs/backlog.md).
 

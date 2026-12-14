@@ -145,6 +145,26 @@ make e2e           # pipeline real: ingest HTTP -> 4 watchers -> entrega
 Observabilidade (opcional): `make up-obs` sobe Prometheus e Grafana, com
 dashboard pronto em <http://127.0.0.1:3000>.
 
+### Branches, imagens e ambientes
+
+`branch = ambiente`. Uma imagem por ambiente, sem adivinhar o que está rodando:
+
+| Origem | Imagem publicada | Ambiente | Overlay | Secret |
+|---|---|---|---|---|
+| branch `dev` | `dev-<sha7>` | development | `k8s/overlays/dev` | `KUBECONFIG_DEV` |
+| branch `demo` | `latest` | hml / demo | `k8s/overlays/hml` | `KUBECONFIG_HML` |
+| tag `v*` estável | `<versão>` + `production` | production | `k8s/overlays/prod` | `KUBECONFIG_PROD` |
+
+- `production` só é publicada em **tag estável** (`v1.0.0`). `v1.0.0-beta.1`
+  publica `v1.0.0-beta.1` e `1.0.0-beta.1`, mas **não** move produção.
+- `dev-<sha7>` torna o commit rastreável: `dev-5e947f8`.
+- Os overlays usam `imagePullPolicy: Always` porque essas tags são mutáveis.
+
+Os kubeconfigs são opcionais: sem o secret, o job de deploy é **pulado com
+aviso** (as imagens continuam sendo publicadas). Para implantar de verdade em
+CI, adicione `KUBECONFIG_DEV`/`KUBECONFIG_HML`/`KUBECONFIG_PROD` nos secrets do
+repositório.
+
 ### Deploy no Kubernetes (microk8s)
 
 O cluster é **microk8s**, não mais k3d. O `kubectl` do sistema pode apontar

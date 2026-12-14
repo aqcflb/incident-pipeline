@@ -101,6 +101,9 @@ configMapGenerator:
       - s3-bucket=agent-incidents-prod
 
 images:
+  - name: agent-ingest
+    newName: agent-redator
+    newTag: latest
   - name: agent-redator
     newTag: latest
   - name: agent-triador
@@ -109,7 +112,6 @@ images:
     newTag: latest
   - name: agent-handoff
     newTag: latest
-
 labels:
   - pairs:
       environment: production
