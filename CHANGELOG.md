@@ -1,0 +1,96 @@
+# Changelog
+
+Todas as mudanças relevantes deste projeto. Formato baseado em
+[Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versionamento
+[SemVer](https://semver.org/lang/pt-BR/).
+
+## [Não publicado]
+
+- Nada ainda. Próximo ciclo: ver o backlog da v1.0.0 em
+  [docs/backlog.md](docs/backlog.md).
+
+## [1.0.0-beta.1] — 2026-12-14
+
+Primeiro release com tag e imagem publicados. O escopo abaixo é o que está
+**de fato** operável nesta versão.
+
+### Escopo do beta
+
+O beta entrega o **pipeline completo** (sanitização → triagem → análise →
+handoff) com quatro formas de entrada e uma de saída, deployável por kustomize
+ou Helm.
+
+Credenciais de saída (webhook, Jira, SMTP) **não** vêm preenchidas: sem um
+canal configurado, o Handoff retenta em backoff de propósito e o incidente não
+é marcado como entregue.
+
+### Adicionado
+
+- **`agent-ingest` no caminho kustomize** (`k8s/base/ingest-deployment.yaml` +
+  Service na porta 8081): `POST /ingest` (text/plain ou JSON) e
+  `POST /alerts/alertmanager`. Antes existia só no chart Helm, com
+  `ingest.enabled: false`, então alimentar o pipeline exigia `kubectl exec`
+  escrevendo no PVC.
+- **Services no base do kustomize** (`k8s/base/services.yaml`) para os quatro
+  agentes e para o ingest. Sem eles o `ServiceMonitor` do Helm não tinha alvo e
+  não havia acesso por nome no cluster.
+- **Anotações de scrape** (`prometheus.io/scrape|port|path`) nos cinco pods. O
+  `/metrics` existia desde a v0.2.0, mas `monitoring/prometheus.yml` descobre
+  pods por essas anotações e nenhum manifest as tinha: o endpoint respondia 200
+  e nada era coletado.
+- **Retenção ligada por ambiente** (`RETENTION_DAYS`, default `0` = desligado).
+  O parâmetro existia em `rodar_watcher` e nenhum watcher o passava.
+- **`CHANGELOG.md`** e bump para `1.0.0-beta.1` em todos os pacotes e no chart.
+- **Teste de invariante código↔manifest** (`tests/integration/test_manifests_codigo.py`):
+  toda env lida por `os.getenv` no watcher precisa estar declarada no manifest
+  do agente.
+- **CI de release**: push de tag `v*` agora roda a suíte, constrói imagem e
+  publica a tag versionada que o `deploy-prod` referencia.
+
+### Corrigido
+
+- **Tag de release não produzia artefato.** `build-images` só rodava em
+  `refs/heads/main`; como `deploy-prod` depende dele, publicar uma tag pulava
+  os dois jobs. O `metadata-action` também não gerava tag a partir da ref de
+  release, então `${{ github.ref_name }}` apontava para imagem inexistente.
+- **Wiring de LLM ausente no caminho kustomize.** O Especialista lê
+  `LLM_BASE_URL`, `OPENAI_API_KEY` e `ANTHROPIC_API_KEY`; o chart Helm
+  declarava as três, o `k8s/base` declarava nenhuma. Com `USAR_LLM=true` em
+  deploy kustomize, a análise caía silenciosamente no fallback estático e era
+  registrada como se fosse do modelo.
+- **Configurações inalcançáveis em produção.** `PADROES_CUSTOMIZADOS`,
+  `PADROES_CUSTOMIZADOS_PATH` e `PALAVRAS_CHAVE_PATH` eram lidas pelo código e
+  não existiam em manifest algum; agora vêm do ConfigMap `agent-config`
+  (`optional: true`).
+- **NetworkPolicy** libera ingress na 8081 para o ingest e inclui o pod no
+  seletor de saúde.
+
+### Limitações conhecidas deste beta
+
+Declaradas para não serem descobertas em produção:
+
+- **Credenciais vazias.** Webhook, Jira e SMTP vêm do Secret e o Secret é
+  gerado vazio pelo kustomize. Configure com `scripts/incident_pipeline_cli.py`
+  (`set-webhook`/`set-llm`) ou fora do kustomize (SealedSecret/Vault).
+  Reaplicar `kubectl apply -k` **zera** o secret gerado.
+- **Dois caminhos de deploy que divergem.** Helm (`charts/incident-pipeline`) e
+  kustomize (`k8s/`) não têm paridade garantida. O teste de invariante cobre a
+  paridade *código↔manifest do kustomize*; a paridade Helm↔kustomize é
+  manual.
+- **Sem HPA/KEDA.** O overlay `prod` usa réplicas estáticas (3/3/2/3).
+  Escalonamento automático do ADR 005 não está implementado.
+- **PVC `ReadWriteOnce`.** Todos os agentes precisam cair no mesmo nó; não há
+  suporte a multi-nó (S3/RWX estão na Fase 2).
+- **Sem coleta de métricas pronta no cluster.** As anotações existem, mas o
+  Prometheus precisa estar no cluster e o `ServiceMonitor` (Helm,
+  `metrics.serviceMonitor.enabled: false`) ainda desligado por padrão.
+- **Timeout do cliente LLM** é o default do SDK (10 min). Um modelo lento trava
+  a fila em vez de cair no fallback — B-15 no backlog.
+- **Cobertura de testes ~76%**, com `main.py` dos agentes entre 50% e 73%.
+
+### Segurança
+
+- Redação ampliada e extensível, escape HTML no Handoff, log JSON seguro,
+  PSS (`runAsNonRoot`, `readOnlyRootFilesystem`, `seccompProfile`), RBAC
+  least-privilege sem leitura de Secrets, NetworkPolicy default-deny e
+  isolamento de `/data/in` (apenas Redator e ingest montam logs brutos).

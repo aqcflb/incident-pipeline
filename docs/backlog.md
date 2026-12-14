@@ -1,9 +1,11 @@
-# Backlog — ciclo de refactor pós v0.1.0
+# Backlog
 
-Estado: `main` consolidado após PRs #1–#7 (pré-`v0.2.0`). 184 testes, `ruff` e
-`mypy` verdes, `helm lint` + `helm template` e `make e2e` validando entrega real.
-Todos os itens **B-01 a B-11** foram resolvidos; resta **B-12** (cobertura CLI)
-e itens de Fase 2.
+Estado: **v1.0.0-beta.1** (`main`). 198 testes, `ruff` e `mypy` verdes,
+`helm lint` + `helm template` e `make e2e` validando entrega real. Todos os
+itens **B-01 a B-11** resolvidos; **B-12** (cobertura) e os itens de Fase 2
+seguem abertos, junto com os novos **B-13 a B-20** definidos para a v1.0.0.
+
+Escopo declarado do beta: [CHANGELOG.md](../CHANGELOG.md).
 
 ## Corrigido depois da auditoria (2026-12-10)
 
@@ -193,7 +195,60 @@ Meta: 80% nos quatro agentes.
 ### Fora de escopo nesta rodada
 
 - Push para o repositório upstream `iamcflb/incident-pipeline` e tag `v0.2.0`: dependem de decisão explícita.
-- `docs/` e `ops/` de outras sessões podem citar namespaces e caminhos antigos (ex.: `agent-system`). A referência atual é o namespace `incident-pipeline`.
+- `docs/` e `ops/` de outras sessões podem citar namespaces e caminhos antigos.
+
+---
+
+## Ciclo v1.0.0 — candidatos
+
+Base: o beta.1 fechou a lacuna que impedia alguém de fora de alimentar o
+pipeline (ingest + Services + scrape no kustomize). O que segue é o que
+diferencia "roda no meu cluster" de "opera em produção".
+
+### P0 — sem isso, não é 1.0
+
+- **B-18 · Um único caminho de deploy.** Helm e kustomize divergem (foi assim
+  que o wiring de LLM ficou ausente só no kustomize por várias versões). Opções:
+  (a) chart Helm como único caminho e kustomize vira só exemplo; (b) `helm
+  template` versionado no repo e o kustomize consome o resultado. Requisito:
+  teste de paridade de env/recursos entre os dois caminhos.
+- **B-14 · Política de dados para LLM externo.** Bloqueia uso com alertas reais
+  de produção: definir o que pode sair da rede, qual provedor é aceito e como
+  auditar a origem da análise.
+- **B-15 · Timeout explícito no cliente LLM.** O default do SDK (10 min) trava
+  a fila; precisa de limite curto + uma tentativa + fallback.
+- **Gestão de secret que não zera.** Hoje `kubectl apply -k` regenera o Secret
+  vazio e apaga o webhook. Enquanto isso existir, todo deploy é um incidente
+  esperando acontecer.
+
+### P1 — observabilidade e operação
+
+- **B-16 · Alertas sobre a própria ferramenta** (`failures_total > 0`,
+  `retry_pending > 0` por N minutos).
+- **B-19 · ServiceMonitor ligado e Smoke test no cluster.** O chart já tem o
+  template; falta ligar por padrão e validar em CI que as métricas são
+  realmente coletadas (hoje o e2e valida `/health`, não o scrape).
+- **B-20 · `doctor` dentro do cluster.** O CLI roda na máquina do operador; um
+  Job/CronJob de preflight detectaria secret vazio e canal quebrado sem
+  `kubectl exec`.
+- **B-17 · Configuração centralizada** (`pipeline-config`: ConfigMap + Secret),
+  pré-requisito do item acima.
+- **B-12 · Cobertura 50–73% → 80%** nos `main.py` dos agentes.
+
+### P2 — escala e volume
+
+- **HPA/KEDA (ADR 005)** ou remover a promessa da doc (feito no README do beta,
+  removido do ADR ainda pendente).
+- **PVC `ReadWriteOnce` → RWX ou S3.** Todos os agentes precisam cair no mesmo
+  nó hoje.
+- **Streaming no Redator** para logs > 50 MB.
+- **B-13 · Enriquecer a análise com logs do pod** (depende de B-14).
+
+### P3 — release engineering
+
+- Publicar o histórico `v0.1.0`/`v0.2.0` no remoto (hoje não há tag remota).
+- Release notes geradas, SBOM e assinatura de imagem (cosign).
+- Fixar `actions/*` por SHA.
 
 ---
 

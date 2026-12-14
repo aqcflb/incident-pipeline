@@ -313,12 +313,28 @@ json.dump(d, open(p,'w'))"
   (extensível via `BASE_CONHECIMENTO_PATH`). Para diagnóstico real, habilite
   `USAR_LLM=true` apontando para OpenAI, Anthropic ou um endpoint local
   OpenAI-compatible via `LLM_BASE_URL` (Ollama/vLLM/LiteLLM).
-- **Ingest HTTP / Alertmanager:** além de gravar arquivos diretamente em
-  `/data/in`, você pode habilitar o receiver `python -m redator.ingest`
-  (`POST /ingest` e `POST /alerts/alertmanager`, com Bearer auth opcional).
+- **Ingest HTTP / Alertmanager:** a porta de entrada do cluster é o
+  `agent-ingest` (`k8s/base/ingest-deployment.yaml`), que roda
+  `python -m redator.ingest` e atende `POST /ingest` e
+  `POST /alerts/alertmanager` na porta **8081** (Bearer auth via
+  `ingest-auth-token`). Exemplo:
+
+  ```bash
+  # obtém o IP do Service e o token
+  IP=$(kubectl -n agent-system get svc agent-ingest -o jsonpath='{.spec.clusterIP}')
+  TOKEN=$(kubectl -n agent-system get secret agent-secrets-<hash> \
+    -o jsonpath='{.data.ingest-auth-token}' | base64 -d)
+
+  curl -X POST "http://$IP:8081/ingest" \
+    -H "Authorization: Bearer $TOKEN" \
+    -H "Content-Type: text/plain" \
+    --data-binary @alerta.txt
+  ```
 - **Observabilidade:** todos os agentes expõem `/health` e `/metrics`
-  (Prometheus exposition 0.0.4) na mesma porta `HEALTH_PORT`.
-- **Retenção do PVC:** configure `RETENTION_DAYS` para poda automática de
-  artefatos antigos em `/data/out`.
+  (Prometheus exposition 0.0.4) na mesma porta `HEALTH_PORT` e os pods levam as
+  anotações `prometheus.io/scrape|port|path` que o `monitoring/prometheus.yml`
+  exige.
+- **Retenção do PVC:** `RETENTION_DAYS` no ConfigMap `agent-config`
+  (default `0` = desligada) poda artefatos antigos no diretório observado.
 - **Múltiplas réplicas:** são seguras contra duplicata (lease + estado
   compartilhado no PVC), desde que o volume seja compartilhado (RWX em multi-nó).

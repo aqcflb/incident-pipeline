@@ -15,8 +15,8 @@ Não há dependência extra: o script roda com o Python 3.11+ do sistema.
 | Flag | Env | Default | Descrição |
 |---|---|---|---|
 | `--kubectl` | `IP_KUBECTL` | `kubectl` | Comando do kubectl, ex.: `"microk8s kubectl"` |
-| `--namespace` | `IP_NAMESPACE` | `incident-pipeline` | Namespace do pipeline |
-| `--secret` | `IP_SECRET` | `agent-secrets` | Nome do Secret |
+| `--namespace` | `IP_NAMESPACE` | `agent-system` | Namespace do pipeline |
+| `--secret` | `IP_SECRET` | `auto` | Nome do Secret. `auto` descobre o nome real no cluster (o kustomize adiciona sufixo de hash) |
 | `--timeout` | | `15` | Timeout HTTP em segundos |
 
 ## Subcomandos

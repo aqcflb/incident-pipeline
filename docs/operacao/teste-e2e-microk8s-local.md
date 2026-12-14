@@ -51,8 +51,9 @@ Troque `TAG` por um identificador novo a cada build (ex.: `origem-fix`). Com a t
 
 ## 4. Segredos e configuração
 
-Todas as credenciais vão para o Secret `agent-secrets` do namespace
-`incident-pipeline`. **Nunca cole a chave no chat nem em arquivo versionado.**
+Todas as credenciais vão para o Secret do namespace `agent-system`. No
+kustomize o nome ganha sufixo de hash (`agent-secrets-<hash>`); o CLI
+descobre o nome real sozinho (`--secret auto`, o default). **Nunca cole a chave no chat nem em arquivo versionado.**
 Use `read -s` e o CLI, que testa antes de gravar (ver
 [incident-pipeline-cli.md](incident-pipeline-cli.md)):
 
@@ -69,7 +70,8 @@ python3 scripts/incident_pipeline_cli.py set-webhook \
 
 # Token do ingest (Bearer). Gere um valor novo e não o imprima.
 read -s 'INGEST_TOKEN?Token do ingest: '; echo
-microk8s kubectl -n incident-pipeline patch secret agent-secrets -p \
+SECRET=$(microk8s kubectl -n agent-system get secret -o name | grep agent-secrets | head -1 | cut -d/ -f2)
+microk8s kubectl -n agent-system patch secret "$SECRET" -p \
   "{\"data\":{\"ingest-auth-token\":\"$(printf '%s' "$INGEST_TOKEN" | base64 -w0)\"}}"
 unset INGEST_TOKEN
 ```
@@ -91,7 +93,8 @@ Use o IP do `agent-ingest` (clusterIP) ou um `port-forward` local. O endpoint ex
 o Bearer quando `ingest-auth-token` está preenchido:
 
 ```zsh
-INGEST_AUTH_TOKEN=$(microk8s kubectl -n incident-pipeline get secret agent-secrets \
+SECRET=$(microk8s kubectl -n agent-system get secret -o name | grep agent-secrets | head -1 | cut -d/ -f2)
+INGEST_AUTH_TOKEN=$(microk8s kubectl -n agent-system get secret "$SECRET" \
   -o jsonpath='{.data.ingest-auth-token}' | base64 -d)
 
 curl -s -w "\nHTTP %{http_code}\n" -X POST "http://${INGEST_IP}:8081/alerts/alertmanager" \
@@ -116,7 +119,7 @@ O endpoint `/api/v2/alerts` do Alertmanager devolve `status` como objeto
 Processo e restarts:
 
 ```zsh
-microk8s kubectl -n incident-pipeline get pods -o wide
+microk8s kubectl -n agent-system get pods -o wide
 ```
 
 Contadores (troque `IP` e `PORTA` pela saída de `get svc`/`get deploy`; a porta
@@ -132,7 +135,7 @@ Erros recentes em todos os agentes. Os logs ficam no host, em `/var/log/pods`:
 
 ```zsh
 sudo sh -c 'grep -hEi "traceback|HandoffNaoEntregue|ERROR|Erro no LLM" \
-  /var/log/pods/incident-pipeline_*/*/*.log | tail -n 30'
+  /var/log/pods/agent-system_*/*/*.log | tail -n 30'
 ```
 
 Origem da análise. Sem a linha `Erro no LLM`, o modelo respondeu. O card também
@@ -142,7 +145,7 @@ Entrega. No log do handoff, procure `Mensagem Google Chat enviada` e
 `Handoff: 1 sucesso, 0 erro`.
 
 ```zsh
-sudo sh -c 'tail -n 20 /var/log/pods/incident-pipeline_agent-handoff-*/*/*.log'
+sudo sh -c 'tail -n 20 /var/log/pods/agent-system_agent-handoff-*/*/*.log'
 ```
 
 Pelo horário do container: os logs usam UTC. `20:30 UTC` aparece como `17:30 -03:00`.
@@ -165,8 +168,8 @@ Pelo horário do container: os logs usam UTC. `20:30 UTC` aparece como `17:30 -0
 Rollback de um deploy ruim:
 
 ```zsh
-microk8s kubectl -n incident-pipeline rollout undo deploy/agent-especialista
-microk8s kubectl -n incident-pipeline rollout status deploy/agent-especialista --timeout=120s
+microk8s kubectl -n agent-system rollout undo deploy/agent-especialista
+microk8s kubectl -n agent-system rollout status deploy/agent-especialista --timeout=120s
 ```
 
 ## 8. Critério de aceite

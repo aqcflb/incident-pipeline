@@ -1,7 +1,12 @@
 # Como retomar depois do desligamento
 
-Estado em 2026-12-11: cluster no ar, 4 pods Running, handoff em backoff esperando
-o webhook do Google Chat. A máquina foi desligada a pedido do usuário.
+Estado em 2026-12-14: **v1.0.0-beta.1** no código. Cluster no ar, 5 pods
+Running (`agent-ingest` incluso), handoff em backoff esperando o webhook do
+Google Chat, que continua vazio no Secret.
+
+> As imagens no registry são anteriores a este release. Depois de religar,
+> republique-as (§1.1) para os pods rodarem o código do beta — inclusive o
+> `/metrics` e o suporte a LLM.
 
 Memória completa da sessão:
 
@@ -28,8 +33,10 @@ microk8s kubectl get nodes
 microk8s kubectl -n agent-system get pods
 ```
 
-Esperado: nó `zoio` Ready e 4 pods `1/1 Running`
-(`agent-redator`, `agent-triador`, `agent-especialista`, `agent-handoff`).
+Esperado: nó `zoio` Ready e 5 pods `1/1 Running`
+(`agent-redator`, `agent-triador`, `agent-especialista`, `agent-handoff`,
+`agent-ingest`). Se `agent-ingest` não existir, o cluster está com o
+manifest antigo: `make deploy-dev` (§1.1).
 
 ### Se algum pod ficar em `ErrImagePull` / `ImagePullBackOff`
 
@@ -64,21 +71,58 @@ sudo systemctl enable docker   # sobe junto com a máquina
 Se o registry foi perdido (disco limpo), republique as imagens:
 
 ```bash
-make docker-build
-for a in redator triador especialista handoff; do
-  docker tag agent-$a:dev localhost:5000/agent-$a:dev
-  docker push localhost:5000/agent-$a:dev
-done
+# docker-build usa contexto na raiz e tag $(REGISTRY)/agent-<x>:$(TAG).
+make docker-build REGISTRY=localhost:5000 TAG=dev
+docker push localhost:5000/agent-redator:dev
+docker push localhost:5000/agent-triador:dev
+docker push localhost:5000/agent-especialista:dev
+docker push localhost:5000/agent-handoff:dev
 microk8s kubectl -n agent-system rollout restart deploy
 ```
 
+Registre a seção §1.1 na memória: as imagens no registry podem ser anteriores
+ao código, e `/metrics` respondendo 404 em um pod é o sintoma disso.
+
 > O pod só puxa imagem nova quando o rollout reinicia. `imagePullPolicy` é
 > `Always` em dev, mas o pull acontece na criação do pod.
+
+### 1.1 Republicar as imagens com o código do beta
+
+As imagens no registry podem ser anteriores ao release (`/metrics` respondendo
+404 dentro do pod é o sintoma). Para alinhar o cluster ao código:
+
+```bash
+cd /home/cflb/workz/iamcflb/ideias-perigosas/incident-pipeline
+make docker-build REGISTRY=localhost:5000 TAG=dev
+make docker-push   REGISTRY=localhost:5000 TAG=dev
+microk8s kubectl -n agent-system rollout restart deploy
+
+# Confirme: /metrics deve responder 200 agora
+microk8s kubectl -n agent-system exec deploy/agent-triador -c triador -- \
+  python -c "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8080/metrics',timeout=3).status)"
+```
+
+Se `agent-ingest` ainda não existir no cluster, aplique o manifest novo:
+
+```bash
+make deploy-dev    # kubectl apply -k k8s/overlays/dev
+```
 
 ## 2. Desbloquear a entrega (o único item pendente)
 
 O handoff está em backoff **de propósito**: nenhum canal entregou, então ele não
 marca o incidente como processado e retenta.
+
+```bash
+# O CLI descobre o nome real do secret (sufixo do kustomize) sozinho e testa a
+# URL antes de gravar. Não é preciso montar base64 na mão.
+export IP_KUBECTL="microk8s kubectl"
+python3 scripts/incident_pipeline_cli.py set-webhook \
+  --canal google-chat --send-test --restart
+```
+
+Ele lê a URL de `WEBHOOK_URL` ou pede oculta, envia um card de teste e só grava
+no Secret se o canal responder 2xx. Se preferir o comando manual:
 
 ```bash
 # 1. Descubra o nome real do secret (tem sufixo do kustomize)
@@ -122,11 +166,17 @@ Se aparecer `VAZIO`, reaplique a URL (§2).
 
 ```bash
 cd /home/cflb/workz/iamcflb/ideias-perigosas/incident-pipeline
-make test-fast      # 145 testes, ~8s
+make test-fast      # 198 testes, ~13s
 make lint && make typecheck
-make e2e            # 4 watchers em paralelo, exige entrega real
+make e2e            # 4 watchers + ingest, exige entrega real no webhook
 
-# Pipeline de verdade no cluster
+# Pipeline de verdade no cluster — pela porta de entrada HTTP
+microk8s kubectl -n agent-system port-forward svc/agent-ingest 8081:8081 &
+curl -s -X POST http://127.0.0.1:8081/ingest \
+  -H 'Content-Type: text/plain' \
+  --data-binary $'ERROR - senha=x token=y\nDAG etl_clientes task load failed\nScheduler heartbeat missed\n'
+
+# Alternativa: escrever direto no PVC (sem depender do ingest)
 microk8s kubectl -n agent-system exec deploy/agent-redator -c redator -- \
   bash -c 'cat > /data/in/bruto_retomada.txt' <<'EOF'
 ERROR - senha=x token=y
@@ -136,16 +186,23 @@ EOF
 ```
 
 Depois de ~10s, `/data/out/` deve ter os 5 artefatos e o webhook deve ter
-recebido a mensagem.
+recebido a mensagem. Se o webhook estiver vazio, o handoff retenta em backoff
+(sem perder o incidente) — configure a URL em §2.
 
 ## 4. Pendências (não bloqueiam uso)
 
-Detalhe em [backlog.md](backlog.md):
+Detalhe em [../docs/backlog.md](../docs/backlog.md) e no escopo declarado do
+release em [../CHANGELOG.md](../CHANGELOG.md).
 
-- **B-06** renomear `ambíguo` → `ambiguo` (mudança de contrato)
-- **B-10** métricas Prometheus (hoje só `/health`)
-- **B-11** calibrar classificação (caso Airflow claro sai 0.39)
-- **B-12** cobertura dos agentes 48–56% → 80%
-- **Tag `v0.1.0`** existe só localmente. Publicá-la dispara `deploy-prod`
-  (2–3 réplicas). Com o lease isso é seguro, mas com o secret vazio o prod
-  ficaria em backoff.
+Estado deste ambiente:
+
+- **Secret vazio.** É o único bloqueio real: sem webhook/LLM configurado, o
+  handoff fica em backoff e o especialista usa o fallback estático (§2 e
+  `incident_pipeline_cli.py set-llm`).
+- **Imagens desatualizadas** até repor com `make docker-build` (§1.1).
+- **Tag `v1.0.0-beta.1`** ainda não publicada. Publicá-la agora dispara o CI de
+  release (testes → build → `deploy-prod`); com o secret vazio, prod fica em
+  backoff, mas sem perder incidente.
+- **Candidatos da v1.0.0:** B-12 (cobertura 50–73% → 80%), B-14 (política de
+  dados para LLM externo), B-15 (timeout do cliente LLM), B-18 (um único
+  caminho de deploy) e B-19 (ServiceMonitor + smoke de scrape).

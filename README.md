@@ -28,10 +28,15 @@ Sistema de micro-agentes independentes para processamento automatizado de logs/e
 
 | Etapa | Agente | Input | Output | Responsabilidade |
 |-------|--------|-------|--------|------------------|
+| 0 | **Ingest** | `POST /ingest`, `POST /alerts/alertmanager` (`:8081`) | `bruto_*.txt` em `/data/in` | Porta de entrada HTTP (Bearer opcional). Grava atômico para o Redator |
 | 1 | **Redator** | `bruto*.txt` | `*_limpo.txt` + `.record.json` | Remove segredos (senhas, tokens, JWT, chaves AWS, URLs DB) |
 | 2 | **Triador** | `*_limpo.txt` | `*_limpo.classificacao.json` | Classifica domínio (Airflow, K8s, Hadoop, Spark, Kafka, DB, Network, Security), severidade, ambiguidade |
 | 3 | **Especialista** | `*_limpo.classificacao.json` (se ambíguo) | `*_limpo.classificacao.analise.json` | Causa raiz, solução sugerida, ações imediatas/preventivas, referências (runbooks) |
 | 4 | **Handoff** | `*_limpo.classificacao.json` + análise | `*_limpo.classificacao.handoff.json` | Cria issue Jira, posta no Slack, envia Email/Teams |
+
+> A etapa 0 é opcional: escrever um `bruto_*.txt` direto em `/data/in` (ou no
+> PVC) continua funcionando. Ela existe para que o pipeline seja alimentável
+> sem `kubectl exec`.
 
 ---
 
@@ -41,10 +46,14 @@ Sistema de micro-agentes independentes para processamento automatizado de logs/e
 
 | Agente | Linguagem | Port | Recursos (dev) | Recursos (prod) | Escala |
 |--------|-----------|------|----------------|-----------------|--------|
-| **Redator** | Python 3.11 | 8080 | 50m CPU / 64Mi RAM | 200m CPU / 256Mi RAM | HPA (CPU + queue depth) |
-| **Triador** | Python 3.11 | 8080 | 50m CPU / 128Mi RAM | 200m CPU / 512Mi RAM | HPA + KEDA (Kafka) |
-| **Especialista** | Python 3.11 | 8080 | 100m CPU / 256Mi RAM | 500m CPU / 1Gi RAM | HPA (limitado por custo LLM) |
-| **Handoff** | Python 3.11 | 8080 | 50m CPU / 128Mi RAM | 200m CPU / 512Mi RAM | HPA + PriorityClass |
+| **Redator** | Python 3.11 | 8080 | 50m CPU / 64Mi RAM | 200m CPU / 256Mi RAM | Réplicas estáticas (HPA no roadmap) |
+| **Triador** | Python 3.11 | 8080 | 50m CPU / 128Mi RAM | 200m CPU / 512Mi RAM | Réplicas estáticas (KEDA no roadmap) |
+| **Especialista** | Python 3.11 | 8080 | 100m CPU / 256Mi RAM | 500m CPU / 1Gi RAM | Réplicas estáticas |
+| **Handoff** | Python 3.11 | 8080 | 50m CPU / 128Mi RAM | 200m CPU / 512Mi RAM | Réplicas estáticas |
+| **Ingest** | Python 3.11 | 8081 | 50m CPU / 64Mi RAM | 50m CPU / 64Mi RAM | Réplicas estáticas |
+
+> HPA/KEDA (ADR 005) **não estão implementados**: o overlay `prod` usa réplicas
+> estáticas. A coluna acima reflete o manifest, não a intenção.
 
 ### Comunicação
 
@@ -145,20 +154,33 @@ kubectl -n agent-system create secret docker-registry ghcr-creds \
 kubectl -n agent-system patch serviceaccount default \
   -p '{"imagePullSecrets":[{"name":"ghcr-creds"}]}'
 
-# B) build local e use o registry interno do microk8s (sem credencial)
-microk8s enable registry            # registry em localhost:32000
-make docker-build                   # builda agent-*:latest local
-docker tag agent-handoff:latest localhost:32000/agent-handoff:latest
-docker push localhost:32000/agent-handoff:latest
-# e aponte as imagens do overlay para localhost:32000/agent-*
+# B) build local e publique no registry interno
+#    O overlay dev usa localhost:5000 (container registry) — é o caminho
+#    documentado em ops/COMO-RETOMAR.md. O addon `microk8s enable registry`
+#    sobe em localhost:32000; se preferir esse, troque REGISTRY e o overlay.
+make docker-build REGISTRY=localhost:5000 TAG=dev
+make docker-push   REGISTRY=localhost:5000 TAG=dev
+kubectl -n agent-system rollout restart deploy
 ```
+
+> `make docker-build` constrói com contexto na raiz do repo (os Dockerfiles
+> fazem `COPY shared ./shared/`). Antes ele usava `./agents/<x>` e falhava em
+> `COPY shared: not found` — o mesmo erro que o CI já tinha corrigido.
 
 Deploy e teste:
 
 ```bash
 make deploy-dev
 
-# Teste pipeline
+# Porta de entrada HTTP (agent-ingest, 8081) — precisa do Ingest rodando
+kubectl -n agent-system port-forward svc/agent-ingest 8081:8081 &
+# Se `ingest-auth-token` estiver preenchido no Secret, adicione:
+#   -H "Authorization: Bearer $TOKEN"
+curl -s -X POST http://127.0.0.1:8081/ingest \
+  -H 'Content-Type: text/plain' \
+  --data-binary $'ERROR - senha=teste123 token=abc456\nDAG etl task load failed\n'
+
+# Alternativa (sem Service): escrever direto no PVC
 kubectl exec -n agent-system deploy/agent-redator -c redator -- bash -c '
   echo "ERROR - senha=teste123 token=abc456
   DAG exemplo_dag task task1 failed
@@ -245,7 +267,7 @@ incident-pipeline/
 │   │   └── kustomization.yaml
 │   └── overlays/
 │       ├── dev/           # 1 replica, recursos mínimos
-│       └── prod/          # 3+ replicas, HPA, PriorityClass
+│       └── prod/          # 3+ replicas (estáticas), sem HPA
 ├── docs/adr/              # Architecture Decision Records
 │   ├── 001-microservicos-agentes-independentes.md
 │   ├── 002-comunicacao-arquivos-s3-kafka.md
@@ -594,10 +616,13 @@ kubectl -n agent-system get events --sort-by=.lastTimestamp | tail -10
 ### Health check falha (404 /health)
 
 ```bash
-# Verificar se endpoint existe no agente
-kubectl exec -n agent-system deploy/agent-redator -- python -c "
-from redator.main import app
-print([r.path for r in app.routes])
+# O health/metrics é servido por agent_shared.health (stdlib, sem FastAPI).
+# Teste as rotas direto dentro do pod:
+kubectl exec -n agent-system deploy/agent-redator -c redator -- python -c "
+import urllib.request
+for rota in ('/health', '/metrics'):
+    r = urllib.request.urlopen('http://127.0.0.1:8080' + rota, timeout=3)
+    print(rota, r.status, r.headers.get('Content-Type'))
 "
 ```
 
@@ -605,12 +630,15 @@ print([r.path for r in app.routes])
 
 ## 📈 Roadmap
 
-Estado real em 2026-12-11: Fase 1 endurecida e GitOps-ready (Helm + PSS + NetworkPolicy),
-184 testes, CI verde (`pytest`, `ruff`, `mypy`, `helm lint`, `e2e`). Detalhe priorizado em [docs/backlog.md](docs/backlog.md).
+Estado real em 2026-12-14: **v1.0.0-beta.1**. 198 testes, CI verde
+(`pytest`, `ruff`, `mypy`, `helm lint`, `e2e`, imagens e tag de release).
+Detalhe priorizado em [docs/backlog.md](docs/backlog.md) e o escopo declarado
+do release em [CHANGELOG.md](CHANGELOG.md).
 
-### Feito (v0.1.0 → v0.2.0)
+### Feito (v0.1.0 → v1.0.0-beta.1)
 
 - [x] 4 micro-agentes com deploy independente (ADR 001)
+- [x] **Porta de entrada HTTP** — `agent-ingest` com `POST /ingest` e `/alerts/alertmanager` no kustomize **e** no Helm
 - [x] Coordenação por arquivos em PVC + polling (ADR 002, Fase 1)
 - [x] Idempotência persistente entre restarts
 - [x] **Lease entre réplicas** — sem ticket duplicado (B-01)
@@ -618,13 +646,13 @@ Estado real em 2026-12-11: Fase 1 endurecida e GitOps-ready (Helm + PSS + Networ
 - [x] **Correlação de `pipeline_id`** + leitura de conteúdo sanitizado via sidecar `.record.json` (B-03)
 - [x] **B-04 / B-05 / B-08 / B-09** — `UnboundLocalError`, especialista ativo em dev, `mypy` e `ruff` verdes no CI
 - [x] **B-06 / B-07** — alias `ambiguo`/`ambíguo` retrocompatível e timestamps UTC aware
-- [x] **B-10** — `/health` e `/metrics` (Prometheus exposition 0.0.4, stdlib)
+- [x] **B-10** — `/health` e `/metrics` (Prometheus exposition 0.0.4, stdlib) expostos e com anotações de scrape nos pods
 - [x] **B-11** — calibração de confiança do Triador + palavras-chave extensíveis (`PALAVRAS_CHAVE_PATH`)
 - [x] **Hardening** — redação ampliada e extensível, log JSON seguro, escape HTML no Handoff, PSS, least-privilege RBAC, NetworkPolicy e isolamento `/data/in`
 - [x] **LLM local & KB plugável** — `LLM_BASE_URL` (Ollama/vLLM/LiteLLM), prompt hardening `<INCIDENT_LOG>`, `BASE_CONHECIMENTO_PATH`
-- [x] **Ingest HTTP/Alertmanager & resiliência** — `redator.ingest` (`POST /ingest`, `/alerts/alertmanager`), retenção por `RETENTION_DAYS`, `HTTP_IP_FAMILY`
+- [x] **Ingest HTTP/Alertmanager & resiliência** — `redator.ingest` (`POST /ingest`, `/alerts/alertmanager`), retenção por `RETENTION_DAYS` (ligável por env), `HTTP_IP_FAMILY`
 - [x] **Helm chart GitOps-ready** — `charts/incident-pipeline/` com `existingSecret` e `ServiceMonitor`
-- [x] CI/CD: teste, lint, typecheck, Helm lint, E2E, build de imagem
+- [x] CI/CD: teste, lint, typecheck, Helm lint, E2E, build de imagem e **release por tag** (imagem versionada + deploy-prod)
 - [x] Licença Apache 2.0
 
 ### Próximo
@@ -636,7 +664,7 @@ Estado real em 2026-12-11: Fase 1 endurecida e GitOps-ready (Helm + PSS + Networ
 - [ ] Streaming no Redator para logs >50 MB
 - [ ] Fase 2: S3 (retenção) + Kafka (múltiplas réplicas por agente) — só
       quando o PVC `ReadWriteOnce` ou a retenção doerem de verdade
-- [ ] HPA/KEDA (ADR 005)
+- [ ] HPA/KEDA (ADR 005) — réplicas estáticas hoje
 
 ### Fora de escopo (descartado)
 
