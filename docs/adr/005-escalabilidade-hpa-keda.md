@@ -1,7 +1,11 @@
 # ADR 005: Escalabilidade - K8s HPA + KEDA para Event-Driven Scaling
 
 ## Status
-Aceito
+**Proposto, não implementado.**
+
+Verificado em 2026-12: nenhum `HorizontalPodAutoscaler` em `k8s/` ou `charts/`.
+O overlay `prod` usa réplicas estáticas (3/3/2/3) e o `hml` usa 2.
+O README do beta deixou de anunciar HPA por esse motivo.
 
 ## Contexto
 Picos de incidentes (ex: Airflow com 100 erros simultâneos) exigem escala rápida.

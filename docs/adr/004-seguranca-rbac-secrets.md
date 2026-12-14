@@ -1,7 +1,15 @@
 # ADR 004: Segurança - RBAC por Agente + Secrets via Vault/SealedSecrets
 
 ## Status
-Aceito
+**Parcialmente implementado.**
+
+Implementado: ServiceAccount por agente com `automountServiceAccountToken: false`,
+PSS (`runAsNonRoot`, `readOnlyRootFilesystem`, `drop: ALL`, `seccompProfile`),
+NetworkPolicy default-deny e isolamento de `/data/in`.
+
+**Não** implementado: `kind: Role`/RBAC granular (nenhum agente tem Role hoje —
+least privilege por ausência de permissão, não por Role restrita) e
+Vault/SealedSecrets (o Secret é gerado vazio pelo kustomize ou externo).
 
 ## Contexto
 Agentes processam dados sensíveis (logs com credenciais) e acessam sistemas externos (Jira, Slack, DB).

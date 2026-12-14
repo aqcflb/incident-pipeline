@@ -7,7 +7,7 @@
 
 > **Pipeline de processamento de incidentes técnicos** — Ingest → Sanitização → Classificação → Análise de Causa Raiz → Handoff (Jira/Slack/Email)
 
-**Documentação:** [Guia de uso](docs/guia-de-uso.md) · [ADRs](docs/adr/) · [Backlog](docs/backlog.md) · [Contribuir](CONTRIBUTING.md) · [Segurança](SECURITY.md) · [Retomar ambiente](ops/COMO-RETOMAR.md)
+**Documentação:** [O que é o projeto](docs/visao.md) · [Guia de uso](docs/guia-de-uso.md) · [ADRs](docs/adr/README.md) · [Backlog](docs/backlog.md) · [Ambiente local](docs/operacao/ambiente-local-docker-compose.md) · [Contribuir](CONTRIBUTING.md) · [Segurança](SECURITY.md) · [Retomar ambiente](ops/COMO-RETOMAR.md)
 
 ---
 
@@ -137,7 +137,7 @@ Para entregar no Google Chat ou Discord de verdade, basta preencher a URL no
 Testes e qualidade:
 
 ```bash
-make test-fast     # 206 testes, ~13s
+make test-fast     # 219 testes, ~13s
 make lint && make typecheck
 make e2e           # pipeline real: ingest HTTP -> 4 watchers -> entrega
 ```
@@ -147,13 +147,17 @@ dashboard pronto em <http://127.0.0.1:3000>.
 
 ### Branches, imagens e ambientes
 
-`branch = ambiente`. Uma imagem por ambiente, sem adivinhar o que está rodando:
+O **nome da imagem** diz o ambiente (a branch pode ter outro nome):
 
 | Origem | Imagem publicada | Ambiente | Overlay | Secret |
 |---|---|---|---|---|
+| branch `main` | `demo` | hml / demo | `k8s/overlays/hml` | `KUBECONFIG_HML` |
 | branch `dev` | `dev-<sha7>` | development | `k8s/overlays/dev` | `KUBECONFIG_DEV` |
-| branch `demo` | `latest` | hml / demo | `k8s/overlays/hml` | `KUBECONFIG_HML` |
 | tag `v*` estável | `<versão>` + `production` | production | `k8s/overlays/prod` | `KUBECONFIG_PROD` |
+
+Se você tem uma imagem, sabe de onde ela veio: `demo` é o que está na `main`,
+`dev-5e947f8` é o commit `5e947f8` na `dev`, `production` é um release já
+promovido.
 
 - `production` só é publicada em **tag estável** (`v1.0.0`). `v1.0.0-beta.1`
   publica `v1.0.0-beta.1` e `1.0.0-beta.1`, mas **não** move produção.
@@ -668,7 +672,7 @@ for rota in ('/health', '/metrics'):
 
 ## 📈 Roadmap
 
-Estado real em 2026-12-14: **v1.0.0-beta.1**. 198 testes, CI verde
+Estado real em 2026-12-14: **v1.0.0-beta.1**. 219 testes, CI verde
 (`pytest`, `ruff`, `mypy`, `helm lint`, `e2e`, imagens e tag de release).
 Detalhe priorizado em [docs/backlog.md](docs/backlog.md) e o escopo declarado
 do release em [CHANGELOG.md](CHANGELOG.md).

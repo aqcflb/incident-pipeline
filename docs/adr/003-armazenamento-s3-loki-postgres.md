@@ -1,7 +1,11 @@
 # ADR 003: Armazenamento - S3 (Objetos) + Loki (Logs) + PostgreSQL (Metadados)
 
 ## Status
-Aceito
+**Proposto (Fase 2), não implementado.**
+
+Verificado em 2026-12: nenhuma referência a Postgres ou S3 em `k8s/` ou `charts/`.
+Hoje o armazenamento é o PVC local (`agent-data-pvc`); os logs dos agentes saem
+para stdout/Loki se o cluster tiver Loki, mas nenhum agente escreve em Loki.
 
 ## Contexto
 Precisamos armazenar:

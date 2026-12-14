@@ -1,7 +1,10 @@
 # ADR 002: Comunicação via Arquivos + S3 (Eventual Kafka)
 
 ## Status
-Aceito
+Aceito para a **Fase 1** (arquivos em PVC). S3 + Kafka: **proposto, não implementado**.
+
+Verificado em 2026-12: nenhuma referência a S3 ou Kafka em `k8s/` ou `charts/`, e
+`S3_BUCKET` é apenas uma env declarada nos manifests (não lida pelo código).
 
 ## Contexto
 Agentes independentes precisam trocar dados: bruto.txt → limpo.txt → classificação → análise → handoff.

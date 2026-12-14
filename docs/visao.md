@@ -1,0 +1,89 @@
+# O que é este projeto
+
+Uma página para responder "este projeto serve para mim?" sem ler o README
+inteiro. Para detalhes técnicos, ver [README](../README.md), [guia de
+uso](guia-de-uso.md) e [backlog](backlog.md).
+
+## O problema
+
+Quando um pipeline quebra, o log bruto vai parar em algum lugar onde ninguém
+olha: um chat, um arquivo em `/tmp`, um `kubectl logs` que expira. Três coisas
+dão errado ao mesmo tempo:
+
+1. o log **contém credenciais** (senha em string de conexão, token em header,
+   JWT, chave de API) e é copiado para lugares inseguros;
+2. alguém precisa **triar**: é Airflow? Kubernetes? Spark? Qual severidade?
+3. quem vai resolver precisa de **causa provável**, não do log de 400 linhas.
+
+## O que este projeto faz
+
+Uma esteira de cinco etapas, cada uma um processo independente, coordenadas por
+arquivos num volume compartilhado:
+
+```
+ENTRADA ─▶ REDATOR ─▶ TRIADOR ─▶ ESPECIALISTA ─▶ HANDOFF ─▶ canal (Chat/Discord/Slack/Jira/e-mail)
+           remove     classifica  causa raiz +     monta e entrega
+           segredos   domínio e   solução sugerida  o ticket
+                      severidade
+```
+
+| Etapa | Responsabilidade | Garantia |
+|---|---|---|
+| **Ingest** | recebe `POST /ingest` e webhooks do Alertmanager | grava atômico (nunca arquivo pela metade) |
+| **Redator** | remove senhas, tokens, JWT, chaves AWS, URLs de banco | o log bruto **nunca** é copiado para a saída |
+| **Triador** | domínio, severidade, confiança, ambiguidade | heurística, calibrável por palavras-chave |
+| **Especialista** | causa raiz, solução, ações imediatas/preventivas | LLM opcional; sem chave, usa base estática |
+| **Handoff** | entrega no canal configurado | retenta em backoff; nunca "entrega" sem confirmar |
+
+O que diferencia de um script de grep: **idempotência** (reiniciar não
+reprocessa), **lease entre réplicas** (um incidente nunca vira dois tickets) e
+**redação antes de qualquer saída** — inclusive antes do LLM.
+
+## Para quem é
+
+- Times de plataforma/SRE de **baixa escala**: dezenas a algumas centenas de
+  incidentes por dia, onde um humano ainda lê a maioria.
+- Ambientes onde o log **não pode sair** da rede sem sanitização.
+- Quem precisa de trilha auditável de "o que foi entregue e com que conteúdo"
+  sem montar um stack de observabilidade completo.
+
+## Para quem **não** é
+
+Seção importante: é melhor recusar cedo do que frustrar depois.
+
+- **Alta escala** (milhares de eventos/dia): a coordenação é por arquivo em PVC
+  `ReadWriteOnce`; todos os agentes precisam cair no mesmo nó. S3/Kafka estão
+  na Fase 2 e **não** implementados.
+- **Quem precisa de escalonamento automático**: HPA/KEDA estão no ADR 005 como
+  proposta, **não implementados**. Hoje são réplicas estáticas.
+- **Quem já tem um pipeline de incidentes maduro** (PagerDuty + runbooks +
+  Observability completa): aqui não há substituição disso.
+- **Substituir um APM/tracing**: o pipeline não correlaciona traces; ele
+  processa um texto de incidente.
+
+## Como saber se está funcionando
+
+Três sinais, em ordem de confiança:
+
+1. **Entrega real**: o canal recebeu a mensagem. O `make e2e` exige isso
+   (não aceita "arquivo existe em disco" como sucesso).
+2. **Redação**: `grep` por um segredo conhecido no `.txt` limpo, no
+   `.record.json` e no payload entregue — os três devem estar limpos.
+3. **Todo incidente fecha**: em `/data/out/`, cada `.classificacao.json` tem um
+   `.handoff.json` e o handoff **não** está em backoff. Incidente que entra e
+   não fecha é incidente que a ferramenta comeu.
+
+## Escopo declarado da v1.0.0
+
+O beta (`v1.0.0-beta.1`) fecha o ciclo completo e roda localmente sem
+credencial. Para chamar de 1.0.0, faltam (em ordem de prioridade, ver
+[backlog](backlog.md)):
+
+1. **um único caminho de deploy** (B-18) — Helm e kustomize divergem hoje;
+2. política de dados para LLM externo (B-14);
+3. timeout explícito no cliente LLM (B-15);
+4. secret que não é zerado por `apply` (B-21);
+5. cobertura dos agentes de ~73% para 80% (B-12).
+
+Critério de pronto: um time que nunca viu o projeto consegue instalá-lo e
+alimentá-lo seguindo só a documentação, sem `kubectl exec` e sem pedir ajuda.

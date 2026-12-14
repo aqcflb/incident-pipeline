@@ -7,13 +7,54 @@ segurança.
 ## Antes de abrir um PR
 
 ```bash
-make test-fast      # 144 testes, ~8s
-make lint           # ruff
+make test-fast      # 219 testes, ~13s
+make lint           # ruff (por pacote + tests/integration + scripts)
 make typecheck      # mypy (roda por pacote)
-make e2e            # integração dos 4 watchers (sobe 4 processos)
+make e2e            # ingest HTTP -> 4 watchers -> entrega real no webhook
 ```
 
-Os quatro precisam passar. O CI roda exatamente esses comandos.
+`make ci` roda os quatro em sequência — é o mesmo que o CI faz.
+
+Rode o lint **depois** de criar arquivos de teste: é erro comum validar antes
+e o CI reprovar (já aconteceu com `RUF015`).
+
+### Ambiente local
+
+Não é preciso cluster nem credencial:
+
+```bash
+make up      # pipeline completo (ingest + 4 agentes)
+make demo    # sobe + envia incidente + colhe entrega local
+```
+
+Detalhes em [docs/operacao/ambiente-local-docker-compose.md](docs/operacao/ambiente-local-docker-compose.md).
+
+### Deploy e imagens
+
+Uma imagem por ambiente, e o nome da imagem diz qual é:
+
+| Origem | Imagem | Overlay | Secret |
+|---|---|---|---|
+| branch `main` | `demo` | `k8s/overlays/hml` | `KUBECONFIG_HML` |
+| branch `dev` | `dev-<sha7>` | `k8s/overlays/dev` | `KUBECONFIG_DEV` |
+| tag `v*` estável | `<versão>` + `production` | `k8s/overlays/prod` | `KUBECONFIG_PROD` |
+
+**Antes de aplicar no cluster**, confira o contexto — `kubectl` do PATH pode
+apontar para outro cluster que também tem `agent-system`:
+
+```bash
+microk8s kubectl config current-context   # deve ser: microk8s
+make deploy-dev                           # aborta se o contexto estiver errado
+```
+
+### Testes de contrato
+
+Além dos testes de código, `tests/integration/test_ci_contrato.py` e
+`test_manifests_codigo.py` travam invariantes que já quebraram:
+
+- toda env lida por `os.getenv` no watcher precisa existir no manifest;
+- branch → overlay → secret → imagem do CI;
+- `environment` do deploy tem que ser estático (dinâmico não é suportado).
 
 ## Regras que valem revisão
 

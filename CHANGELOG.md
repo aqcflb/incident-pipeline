@@ -6,25 +6,44 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
 
 ## [Não publicado]
 
+### Adicionado
+
+- **`docs/visao.md`** — o que o projeto é, para quem é e para quem **não** é,
+  com as limitações de Fase 2 declaradas e o critério de pronto da v1.0.0.
+- **`docs/adr/README.md`** — índice com status real de cada ADR
+  (implementado / parcial / proposto).
+- **`scripts/set_repo_metadata.sh`** — define description, topics e homepage no
+  GitHub (o PAT atual não tem escopo de escrita para isso).
+
+### Corrigido
+
+- **ADRs 002/003/005 prometiam o que não existe.** Estavam "Aceito" sem
+  implementação; agora dizem explicitamente o que está pronto e o que não está,
+  com data de verificação. O ADR 004 passou a "parcial" (RBAC granular e
+  Vault/SealedSecrets não existem; PSS e NetworkPolicy existem).
+- **Contagem de testes divergia em 4 documentos** (144, 198, 206). Todos agora
+  dizem 219, com o tempo real de execução.
+
 ### Mudado
 
-- **Branch = ambiente.** `main` → `demo`, e o CI passa a tratar:
+- **Nome da imagem = ambiente.** A branch `main` publica a imagem `demo`:
   | Origem | Imagem | Ambiente | Secret |
   |---|---|---|---|
+  | branch `main` | `demo` | hml / demo | `KUBECONFIG_HML` |
   | branch `dev` | `dev-<sha7>` | development | `KUBECONFIG_DEV` |
-  | branch `demo` | `latest` | hml | `KUBECONFIG_HML` |
   | tag `v*` estável | `<versão>` + `production` | production | `KUBECONFIG_PROD` |
 
   `production` **só** anda em tag estável: um `v1.0.0-beta.1` publica a versão
-  mas não move o ponteiro de produção. Os três deploys viraram um job
-  parametrizado por ambiente (antes eram três blocos quase idênticos, e a
-  duplicação foi a origem dos bugs de wiring).
-- Novo overlay `k8s/overlays/hml` (2 réplicas, imagem `latest`, `Always`).
+  mas não move o ponteiro de produção.
+- Novo overlay `k8s/overlays/hml` (2 réplicas, imagem `demo`, `Always`).
 
 ### Corrigido
 
 - `flavor: latest=false` no metadata-action. O default (`auto`) publicava
   `latest` em **qualquer** tag, então um beta movia o ponteiro de demo.
+- `environment: ${{ matrix.x }}` **não existe** no GitHub Actions: com matriz,
+  as três pernas de deploy caíam no mesmo environment e os secrets por
+  ambiente não eram lidos. Deploy voltou a ser um job estático por ambiente.
 - Overlays `hml` e `prod` não mapeavam `agent-ingest`, que ficaria com a tag do
   manifest base em vez da imagem do ambiente.
 - `tests/integration/test_ci_contrato.py`: 9 testes travam o contrato

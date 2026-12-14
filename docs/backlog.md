@@ -1,6 +1,6 @@
 # Backlog
 
-Estado: **v1.0.0-beta.1** (`main`). 198 testes, `ruff` e `mypy` verdes,
+Estado: **v1.0.0-beta.1** (`main`). 219 testes, `ruff` e `mypy` verdes,
 `helm lint` + `helm template` e `make e2e` validando entrega real. Todos os
 itens **B-01 a B-11** resolvidos; **B-12** (cobertura) e os itens de Fase 2
 seguem abertos, junto com os novos **B-13 a B-20** definidos para a v1.0.0.
