@@ -464,6 +464,81 @@ class HandoffAgent:
             logger.error(f"Erro ao enviar Google Chat: {e}")
             return {"status": "error", "error": str(e)}
 
+    def _enviar_discord(self, payload: HandoffPayload) -> dict:
+        """
+        Envia para Discord via webhook de canal.
+
+        O Discord devolve **204 No Content** em sucesso (o Google Chat devolve
+        200), então comparar com 200 daria falso negativo. Usa `embeds`, que é
+        o formato rico nativo; o limite é 4096 chars por descrição e 25 fields,
+        bem menores que os 32 KB do Chat, por isso o corte é mais agressivo.
+        """
+        import os
+
+        webhook = os.getenv("DISCORD_WEBHOOK_URL") or self.config.discord_webhook_url
+        if not webhook:
+            return {"status": "skipped", "reason": "DISCORD_WEBHOOK_URL não configurado"}
+
+        cor_por_severidade = {
+            Severidade.CRITICAL: 0xD32F2F,
+            Severidade.HIGH: 0xF57C00,
+            Severidade.MEDIUM: 0xFBC02D,
+            Severidade.LOW: 0x388E3C,
+        }
+
+        def _cortar(texto: str, limite: int = 1000) -> str:
+            return texto if len(texto) <= limite else texto[: limite - 1] + "…"
+
+        embed: dict[str, Any] = {
+            "title": _cortar(payload.titulo, 250),
+            "description": _cortar(payload.descricao, 3800),
+            "color": cor_por_severidade.get(payload.severidade, 0x9E9E9E),
+            "fields": [
+                {"name": "Domínio", "value": payload.dominio.value, "inline": True},
+                {"name": "Severidade", "value": payload.severidade.value, "inline": True},
+            ],
+            "timestamp": payload.timestamp_handoff.isoformat(),
+        }
+        if payload.causa_raiz:
+            embed["fields"].append(
+                {"name": "Causa raiz", "value": _cortar(payload.causa_raiz, 1000), "inline": False}
+            )
+        if payload.solucao_sugerida:
+            embed["fields"].append(
+                {"name": "Solução sugerida", "value": _cortar(payload.solucao_sugerida, 1000), "inline": False}
+            )
+        if payload.acoes_imediatas:
+            acoes = "\n".join(f"• {a}" for a in payload.acoes_imediatas[:6])
+            embed["fields"].append(
+                {"name": "Ações imediatas", "value": _cortar(acoes, 1000), "inline": False}
+            )
+        if payload.origem_analise:
+            embed["fields"].append(
+                {"name": "Origem da análise", "value": _cortar(payload.origem_analise, 200), "inline": True}
+            )
+
+        mensagem: dict[str, Any] = {
+            "embeds": [embed],
+            # Sem TTS e sem menções: o conteúdo vem de log, não pode pingar
+            # @everyone nem cargo.
+            "allowed_mentions": {"parse": []},
+        }
+
+        try:
+            from handoff.http_client import post_webhook
+
+            resposta = post_webhook(webhook, mensagem, timeout=15)
+            if resposta.status_code not in (200, 204):
+                return {
+                    "status": "error",
+                    "error": f"HTTP {resposta.status_code}: {resposta.text[:300]}",
+                }
+            logger.info("Mensagem Discord enviada")
+            return {"status": "success"}
+        except Exception as e:
+            logger.error(f"Erro ao enviar Discord: {e}")
+            return {"status": "error", "error": str(e)}
+
     def processar(
         self,
         arquivo_classificacao: str | Path,
@@ -549,6 +624,8 @@ class HandoffAgent:
                 resultados["teams"] = self._enviar_teams(payload)
             elif canal == "google_chat":
                 resultados["google_chat"] = self._enviar_google_chat(payload)
+            elif canal == "discord":
+                resultados["discord"] = self._enviar_discord(payload)
             else:
                 resultados[canal] = {"status": "skipped", "reason": "Canal não suportado"}
 
@@ -610,7 +687,7 @@ def main() -> int:
     parser.add_argument("--analise", help="Arquivo de análise (.analise.json)")
     parser.add_argument("--config", help="Arquivo de configuração JSON")
     parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
-    parser.add_argument("--canais", nargs="+", choices=["jira", "slack", "email", "teams", "google_chat"],
+    parser.add_argument("--canais", nargs="+", choices=["jira", "slack", "email", "teams", "google_chat", "discord"],
                         default=["slack"], help="Canais para envio")
 
     args = parser.parse_args()

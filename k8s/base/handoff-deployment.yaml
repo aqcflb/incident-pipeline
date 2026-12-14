@@ -68,6 +68,12 @@ spec:
                   name: agent-secrets
                   key: slack-webhook-url
                   optional: true
+            - name: DISCORD_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: agent-secrets
+                  key: discord-webhook-url
+                  optional: true
             - name: JIRA_URL
               valueFrom:
                 secretKeyRef:

@@ -203,7 +203,7 @@ class EspecialistaConfig(AgentConfig):
 
 class HandoffConfig(AgentConfig):
     role: Literal[AgenteRole.HANDOFF] = AgenteRole.HANDOFF
-    canais: list[Literal["jira", "slack", "email", "teams", "google_chat"]] = Field(
+    canais: list[Literal["jira", "slack", "email", "teams", "google_chat", "discord"]] = Field(
         default_factory=list
     )
     jira_project_key: str | None = None
@@ -211,3 +211,6 @@ class HandoffConfig(AgentConfig):
     # Webhook de entrada do Google Chat:
     # https://chat.googleapis.com/v1/spaces/<space>/messages?key=...&token=...
     google_chat_webhook_url: str | None = None
+    # Webhook do Discord (Server Settings -> Integrations -> Webhooks):
+    # https://discord.com/api/webhooks/<id>/<token>
+    discord_webhook_url: str | None = None
