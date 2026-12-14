@@ -14,8 +14,16 @@ python3 ~/.ori/global/features/memoria-sessao/memoria_sessao.py usar incident-pi
 ## 1. Religar os serviços
 
 ```bash
-# microk8s é snap: sobe sozinho no boot. Confirme:
+# ATENÇÃO: o Docker está `disabled` e NÃO sobe no boot. Sem ele o registry
+# localhost:5000 não existe e os 4 pods ficam em ImagePullBackOff (observado
+# no reboot de 11→14/dez). Suba o Docker primeiro:
+sudo systemctl start docker
+
+# microk8s é snap e sobe sozinho — mas cai se o Docker estava fora, então
+# garanta que está de pé:
+sudo microk8s start
 microk8s status --wait-ready
+
 microk8s kubectl get nodes
 microk8s kubectl -n agent-system get pods
 ```
