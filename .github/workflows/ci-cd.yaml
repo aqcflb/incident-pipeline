@@ -2,14 +2,14 @@ name: CI - Agent Pipeline
 
 on:
   push:
-    # Modelo de branches = ambientes:
-    #   dev   -> development  (imagem dev-<sha7>)
-    #   demo  -> hml/demo     (imagem latest; branch default)
-    #   tag v*-> production   (imagem <versão> + production, só tag estável)
-    branches: [dev, demo]
+    # Nome da branch != nome do ambiente. O ambiente é o NOME DA IMAGEM:
+    #   main   -> imagem `demo`        (hml/demo; branch default)
+    #   dev    -> imagem `dev-<sha7>`  (development)
+    #   tag v* -> imagem `<versão>` + `production` (só tag estável)
+    branches: [main, dev]
     tags: ["v*"]
   pull_request:
-    branches: [dev, demo]
+    branches: [main, dev]
 
 env:
   PYTHON_VERSION: "3.11"
@@ -246,12 +246,11 @@ jobs:
   build-images:
     name: Build & Push Docker Images
     needs: [test-shared, test-redator, test-triador, test-especialista, test-handoff, test-integration]
-    # Builda em push de dev, demo e tag v*. O padrão de tags por ambiente está
-    # em `metadata-action` abaixo.
+    # Builda em push de main (demo), dev e tag v* (production).
     if: |
       github.event_name == 'push' &&
-      (github.ref == 'refs/heads/dev' ||
-       github.ref == 'refs/heads/demo' ||
+      (github.ref == 'refs/heads/main' ||
+       github.ref == 'refs/heads/dev' ||
        startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:
@@ -284,9 +283,10 @@ jobs:
           flavor: |
             latest=false
           tags: |
-            # Padrão de imagens por ambiente (um por linha de branch/tag):
+            # Padrão de imagens por ambiente. A branch `main` NÃO publica
+            # `latest`: publica a imagem chamada `demo`.
+            #   main  -> demo
             #   dev   -> dev-<sha7>
-            #   demo  -> latest
             #   tag   -> <versão> + v<versão>  e  production (SÓ tag estável)
             #
             # `{{branch}}` é vazio em push de tag: o sha-tag precisa de enable
@@ -295,7 +295,7 @@ jobs:
             type=sha,prefix=dev-,enable=${{ github.ref_type == 'branch' && github.ref == 'refs/heads/dev' }}
             type=ref,event=tag
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/demo' }}
+            type=raw,value=demo,enable=${{ github.ref == 'refs/heads/main' }}
             # `production` só aponta para release ESTÁVEL. Sem o enable, um
             # v1.0.0-beta.1 moveria o ponteiro de produção para um beta.
             type=semver,pattern=production,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
@@ -317,135 +317,124 @@ jobs:
 
   # ===================== Deploy por ambiente =====================
   #
-  # Um job parametrizado por ambiente, em vez de 3 jobs quase idênticos. A
-  # duplicação anterior é o que deixou o wiring divergente (LLM, ingest,
-  # Services existiam num caminho e não no outro).
+  # Três jobs ESTÁTICOS, não matriz. `environment:` e `secrets.X` não aceitam
+  # valor dinâmico no GitHub Actions: com matriz, as três pernas convergiam
+  # para o mesmo environment e os secrets de cada ambiente não eram lidos.
   #
-  #   ambiente    branch/tag        overlay          imagem
-  #   development dev                dev              dev-<sha7>
-  #   hml         demo               hml              latest
-  #   production  tag estável        prod             <versão>
+  #   job        branch/tag      overlay   imagem      secret
+  #   dev        branch dev      dev       dev-<sha7>  KUBECONFIG_DEV
+  #   hml        branch main     hml       demo        KUBECONFIG_HML
+  #   prod       tag estável     prod      <versão>    KUBECONFIG_PROD
   #
-  # Kubeconfig opcional: sem o secret o deploy é pulado com aviso explícito
-  # (nunca falha o pipeline por infra ausente). O secret de cada ambiente é
-  # KUBECONFIG_DEV / KUBECONFIG_HML / KUBECONFIG_PROD.
-  deploy:
-    name: Deploy (${{ matrix.ambiente }})
+  # Sem o kubeconfig o job fica `skipped` com aviso — nunca falha o pipeline
+  # por infra ausente, e nunca finge que implantou.
+
+  deploy-dev:
+    name: Deploy (development)
     needs: build-images
-    if: |
-      github.event_name == 'push' && (
-        (github.ref == 'refs/heads/dev') ||
-        (github.ref == 'refs/heads/demo') ||
-        (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-'))
-      )
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
-    environment: ${{ matrix.ambiente }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - ambiente: development
-            overlay: dev
-            kubeconfig: KUBECONFIG_DEV
-            imagem: dev-${{ github.sha }}
-            so_em: refs/heads/dev
-          - ambiente: hml
-            overlay: hml
-            kubeconfig: KUBECONFIG_HML
-            imagem: latest
-            so_em: refs/heads/demo
-          - ambiente: production
-            overlay: prod
-            kubeconfig: KUBECONFIG_PROD
-            # Forma canônica publicada por semver (1.0.0, não v1.0.0).
-            # Ambas existem na imagem; usar a canônica evita dois nomes
-            # para o mesmo artefato em `kubectl get deploy -o yaml`.
-            imagem: ${{ github.ref_name }}
-            so_em: tag
+    environment: development
     steps:
       - uses: actions/checkout@v4
-
-      - name: Pula ambientes que não são deste evento
-        id: filtro
-        run: |
-          ref_type="${{ github.ref_type }}"
-          esperado="${{ matrix.so_em }}"
-          if [ "$esperado" = "tag" ]; then
-            if [ "$ref_type" = "tag" ]; then ok=true; else ok=false; fi
-          elif [ "$ref_type" = "branch" ] && [ "${{ github.ref }}" = "$esperado" ]; then
-            ok=true
-          else
-            ok=false
-          fi
-          echo "ok=$ok" >> "$GITHUB_OUTPUT"
-
-      - name: Resolve a tag da imagem
-        id: imagem
-        if: steps.filtro.outputs.ok == 'true'
-        run: |
-          valor="${{ matrix.imagem }}"
-          if [ "${{ matrix.overlay }}" = "dev" ]; then
-            # dev-<sha7>: sha curto, não o de 40 chars
-            valor="dev-$(echo '${{ github.sha }}' | cut -c1-7)"
-          fi
-          echo "tag=$valor" >> "$GITHUB_OUTPUT"
-
-      - name: Check kubeconfig secret
+      - name: Kubeconfig disponível?
         id: kube
-        if: steps.filtro.outputs.ok == 'true'
-        # `secrets[...]` não aceita chave dinâmica; cada secret tem que ser
-        # referenciado estaticamente em algum lugar. Aqui os três são expostos
-        # como env e o shell escolhe pelo nome do ambiente.
         env:
           KUBECONFIG_DEV: ${{ secrets.KUBECONFIG_DEV }}
-          KUBECONFIG_HML: ${{ secrets.KUBECONFIG_HML }}
-          KUBECONFIG_PROD: ${{ secrets.KUBECONFIG_PROD }}
         run: |
-          nome="${{ matrix.kubeconfig }}"
-          if [ -n "${!nome}" ]; then
+          if [ -n "$KUBECONFIG_DEV" ]; then
             echo "disponivel=true" >> "$GITHUB_OUTPUT"
           else
-            echo "disponivel=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::$nome não configurado — deploy ${{ matrix.ambiente }} pulado (imagens publicadas)"
+            echo "::warning::KUBECONFIG_DEV não configurado — deploy development pulado (imagens publicadas)"
           fi
-
-      - name: Grava o kubeconfig do ambiente
-        id: kc
-        if: steps.filtro.outputs.ok == 'true' && steps.kube.outputs.disponivel == 'true'
-        # Mesma limitação: sem indexação dinâmica de secret. Escreve o arquivo
-        # só do ambiente desta perna da matriz, sem imprimir o conteúdo.
+      - name: Deploy
+        if: steps.kube.outputs.disponivel == 'true'
         env:
           KUBECONFIG_DEV: ${{ secrets.KUBECONFIG_DEV }}
-          KUBECONFIG_HML: ${{ secrets.KUBECONFIG_HML }}
-          KUBECONFIG_PROD: ${{ secrets.KUBECONFIG_PROD }}
         run: |
-          nome="${{ matrix.kubeconfig }}"
-          umask 077
-          printf '%s' "${!nome}" > "$RUNNER_TEMP/kubeconfig"
-          echo "arquivo=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_OUTPUT"
-
-      - name: Set up kubectl
-        if: steps.filtro.outputs.ok == 'true' && steps.kube.outputs.disponivel == 'true'
-        uses: azure/k8s-set-context@v1
-        with:
-          kubeconfig: ${{ steps.kc.outputs.arquivo }}
-
-      - name: Deploy with Kustomize
-        if: steps.filtro.outputs.ok == 'true' && steps.kube.outputs.disponivel == 'true'
-        run: |
-          cd "k8s/overlays/${{ matrix.overlay }}"
-          tag="${{ steps.imagem.outputs.tag }}"
-          # 4 imagens. O agent-ingest usa a imagem do redator (kustomization
-          # dos overlays mapeia agent-ingest -> agent-redator).
-          for agente in redator triador especialista handoff; do
-            kustomize edit set image "agent-$agente" \
-              "${REGISTRY}/${GITHUB_REPOSITORY}/agent-$agente:${tag}"
+          echo "$KUBECONFIG_DEV" > "$RUNNER_TEMP/kc"
+          export KUBECONFIG="$RUNNER_TEMP/kc"
+          cd k8s/overlays/dev
+          # dev-<sha7>: mesma tag publicada pelo metadata-action.
+          tag="dev-$(echo "$GITHUB_SHA" | cut -c1-7)"
+          for a in redator triador especialista handoff; do
+            kustomize edit set image "agent-$a"="${REGISTRY}/${GITHUB_REPOSITORY}/agent-$a:${tag}"
           done
           kustomize build | kubectl apply -f -
+          for d in redator triador especialista handoff ingest; do
+            kubectl rollout status "deployment/agent-$d" -n agent-system --timeout=300s
+          done
 
-      - name: Wait for rollout
-        if: steps.filtro.outputs.ok == 'true' && steps.kube.outputs.disponivel == 'true'
+  deploy-hml:
+    name: Deploy (hml/demo)
+    needs: build-images
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: hml
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kubeconfig disponível?
+        id: kube
+        env:
+          KUBECONFIG_HML: ${{ secrets.KUBECONFIG_HML }}
         run: |
+          if [ -n "$KUBECONFIG_HML" ]; then
+            echo "disponivel=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::KUBECONFIG_HML não configurado — deploy hml pulado (imagens publicadas)"
+          fi
+      - name: Deploy
+        if: steps.kube.outputs.disponivel == 'true'
+        env:
+          KUBECONFIG_HML: ${{ secrets.KUBECONFIG_HML }}
+        run: |
+          echo "$KUBECONFIG_HML" > "$RUNNER_TEMP/kc"
+          export KUBECONFIG="$RUNNER_TEMP/kc"
+          cd k8s/overlays/hml
+          for a in redator triador especialista handoff; do
+            kustomize edit set image "agent-$a"="${REGISTRY}/${GITHUB_REPOSITORY}/agent-$a:demo"
+          done
+          kustomize build | kubectl apply -f -
+          for d in redator triador especialista handoff ingest; do
+            kubectl rollout status "deployment/agent-$d" -n agent-system --timeout=300s
+          done
+
+  deploy-prod:
+    name: Deploy (production)
+    needs: build-images
+    # Só tag ESTÁVEL: um v1.0.0-beta.1 publica a imagem mas não promove.
+    if: |
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kubeconfig disponível?
+        id: kube
+        env:
+          KUBECONFIG_PROD: ${{ secrets.KUBECONFIG_PROD }}
+        run: |
+          if [ -n "$KUBECONFIG_PROD" ]; then
+            echo "disponivel=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::KUBECONFIG_PROD não configurado — deploy production pulado (imagens publicadas)"
+          fi
+      - name: Deploy
+        if: steps.kube.outputs.disponivel == 'true'
+        env:
+          KUBECONFIG_PROD: ${{ secrets.KUBECONFIG_PROD }}
+        run: |
+          echo "$KUBECONFIG_PROD" > "$RUNNER_TEMP/kc"
+          export KUBECONFIG="$RUNNER_TEMP/kc"
+          cd k8s/overlays/prod
+          # Forma canônica do semver (1.0.0), sem o `v`.
+          tag="${GITHUB_REF_NAME#v}"
+          for a in redator triador especialista handoff; do
+            kustomize edit set image "agent-$a"="${REGISTRY}/${GITHUB_REPOSITORY}/agent-$a:${tag}"
+          done
+          kustomize build | kubectl apply -f -
           for d in redator triador especialista handoff ingest; do
             kubectl rollout status "deployment/agent-$d" -n agent-system --timeout=300s
           done

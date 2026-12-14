@@ -1,23 +1,27 @@
 """
 Contrato de imagens e ambientes do CI/CD.
 
-O padrão (definido em 2026-12): branch = ambiente.
+Modelo (2026-12): o NOME DA BRANCH não é o nome do ambiente. O ambiente é o
+nome da imagem publicada.
 
-    dev    -> dev-<sha7>      overlay k8s/overlays/dev   (secret KUBECONFIG_DEV)
-    demo   -> latest          overlay k8s/overlays/hml   (secret KUBECONFIG_HML)
-    tag v* -> <versão>+production  overlay k8s/overlays/prod (KUBECONFIG_PROD)
+    main    -> imagem `demo`          overlay hml   (hml/demo)
+    dev     -> imagem `dev-<sha7>`    overlay dev   (development)
+    tag v*  -> imagem `<versão>` + `production`   overlay prod
 
-Estes testes existem porque cada peça desse fluxo já quebrou uma vez:
+`production` só anda em tag ESTÁVEL: `v1.0.0-beta.1` publica a versão mas não
+promove.
+
+Estes testes existem porque cada peça já quebrou uma vez:
 
 - `type=sha,prefix={{branch}}-` gerou "-5e947f8" (referência inválida) em push
   de tag e derrubou o release;
-- o `flavor: latest=auto` (default) publicava `latest` em QUALQUER tag, então
-  um beta movia o ponteiro de demo/produção;
-- o overlay de prod não mapeava `agent-ingest`, e o pod de lá ficaria com a
-  imagem do base;
-- o job de deploy usava `secrets[matrix.x]`, que o GitHub não suporta.
+- `flavor: latest=auto` (default) publicava `latest` em QUALQUER tag;
+- `environment: ${{ matrix.x }}` não existe no GitHub: as três pernas da
+  matriz convergiam para o mesmo environment e os secrets por ambiente não
+  eram lidos. Deploy agora é um job estático por ambiente;
+- os overlays de hml/prod não mapeavam `agent-ingest`.
 
-Nenhum deles aparece em teste de unidade do código: são contrato de pipeline.
+Nada disso aparece em teste de unidade do código: é contrato de pipeline.
 """
 import re
 from pathlib import Path
@@ -28,7 +32,13 @@ RAIZ = Path(__file__).resolve().parents[2]
 WORKFLOW = RAIZ / ".github" / "workflows" / "ci-cd.yaml"
 OVERLAYS = RAIZ / "k8s" / "overlays"
 AGENTES = ("redator", "triador", "especialista", "handoff")
-AMBIENTES = {"dev": "development", "hml": "hml", "prod": "production"}
+
+# branch/tag -> (job de deploy, environment, overlay, secret)
+DEPLOYS = {
+    "deploy-dev": ("refs/heads/dev", "development", "dev", "KUBECONFIG_DEV"),
+    "deploy-hml": ("refs/heads/main", "hml", "hml", "KUBECONFIG_HML"),
+    "deploy-prod": ("refs/tags/v", "production", "prod", "KUBECONFIG_PROD"),
+}
 
 
 @pytest.fixture(scope="module")
@@ -36,137 +46,115 @@ def workflow() -> str:
     return WORKFLOW.read_text(encoding="utf-8")
 
 
-def _bloco_tags(workflow: str) -> str:
-    """Trecho da lista `tags:` do metadata-action (sem comentários)."""
-    inicio = workflow.index("uses: docker/metadata-action")
-    trecho = workflow[inicio:]
-    fim = trecho.find("        - name:")
-    trecho = trecho[:fim] if fim != -1 else trecho
-    linhas = [
-        ln.strip()
-        for ln in trecho.splitlines()
-        if ln.strip() and not ln.strip().startswith("#")
-    ]
-    return "\n".join(linhas)
+def _codigo(texto: str) -> str:
+    """Remove linhas de comentário (o YAML tem comentários que citam o próprio bug)."""
+    return "\n".join(ln for ln in texto.splitlines() if not ln.strip().startswith("#"))
 
 
 # --------------------------------------------------------------------------
-# Contrato de tags de imagem
+# Tags de imagem
 # --------------------------------------------------------------------------
+
+
+def test_main_publica_imagem_demo(workflow):
+    """`main` NÃO publica `latest`: publica a imagem chamada `demo`."""
+    linha = next(ln for ln in workflow.splitlines() if "value=demo" in ln)
+    assert "refs/heads/main" in linha
 
 
 def test_latest_desligado_no_flavor(workflow):
-    """Sem `latest: false`, toda tag publica `latest` e demo perde o sentido.
-
-    O default do metadata-action é `latest: auto`, que marca latest para branch
-    E para qualquer tag (inclusive prerelease).
-    """
-    assert "flavor: |" in workflow
+    """Sem `latest: false`, o metadata-action publica latest em toda tag."""
     assert "latest=false" in workflow
 
 
 def test_sha_tag_so_na_branch_dev(workflow):
     """`{{branch}}` é vazio em push de tag -> '-<sha>' = referência inválida."""
-    assert "type=sha,prefix=dev-" in workflow
     linha = next(ln for ln in workflow.splitlines() if "type=sha,prefix=dev-" in ln)
-    assert "github.ref_type == 'branch'" in linha
     assert "refs/heads/dev" in linha
-
-
-def test_latest_so_na_demo(workflow):
-    linha = next(ln for ln in workflow.splitlines() if "value=latest" in ln)
-    assert "refs/heads/demo" in linha
+    assert "github.ref_type == 'branch'" in linha
 
 
 def test_production_so_em_tag_estavel(workflow):
     """Um beta NÃO pode mover o ponteiro de produção."""
     linha = next(ln for ln in workflow.splitlines() if "pattern=production" in ln)
     assert "refs/tags/v" in linha
-    # o guarda de prerelease: hífen no nome da tag
     assert "contains(github.ref_name, '-')" in linha
 
 
-def test_nao_usa_indexacao_dinamica_de_secret(workflow):
-    """`secrets[...]` com chave dinâmica não é suportado pelo GitHub.
+# --------------------------------------------------------------------------
+# Branches observadas
+# --------------------------------------------------------------------------
 
-    Ignora comentários: o próprio comentário que explica a limitação contém
-    `secrets[...]` e faria o teste falhar por engano.
-    """
-    codigo = "\n".join(
-        ln for ln in workflow.splitlines() if not ln.strip().startswith("#")
-    )
-    assert not re.search(r"secrets\[", codigo), (
-        "GitHub Actions não aceita secrets[dinâmico]; use env: estático por perna da matriz"
+
+def test_ci_observa_main_e_dev(workflow):
+    """`demo` não é branch; é nome de imagem. O CI observa main e dev."""
+    assert "branches: [main, dev]" in workflow
+    assert "refs/heads/demo" not in _codigo(workflow), (
+        "branch demo não existe; deploy de demo é disparado por main"
     )
 
 
 # --------------------------------------------------------------------------
-# Contrato de ambientes (branch/tag -> overlay)
+# Deploy: estático, por ambiente
 # --------------------------------------------------------------------------
 
 
-def test_triggers_casam_com_os_ambientes(workflow):
-    """Só existem branches dev e demo; o CI não pode esperar `main`/`develop`."""
-    assert "branches: [dev, demo]" in workflow
-    assert "refs/heads/main" not in workflow, (
-        "branch main foi renomeada para demo; referência sobrando = deploy que nunca dispara"
+def test_deploy_nao_usa_matrix_com_environment_dinamico(workflow):
+    """`environment:` e `secrets.X` exigem valor estático no GitHub Actions."""
+    codigo = _codigo(workflow)
+    assert "environment: ${{" not in codigo, (
+        "environment dinâmico não é suportado; use um job por ambiente"
+    )
+    assert "secrets[" not in codigo, (
+        "secrets[dinâmico] não é suportado; use env: estático por job"
     )
 
 
-def test_matriz_de_deploy_mapeia_ambiente_overlay_e_secret(workflow):
-    """Cada ambiente precisa do overlay certo e do secret certo.
+def _bloco_do_job(workflow: str, job: str) -> str:
+    """Texto do job, do cabeçalho até o próximo job de mesmo nível."""
+    inicio = workflow.index(f"  {job}:")
+    resto = workflow[inicio + len(f"  {job}:"):]
+    proximo = re.search(r"^  [a-z][a-z0-9-]*:$", resto, re.MULTILINE)
+    return resto[: proximo.start()] if proximo else resto
 
-    Sem PyYAML (o CI não instala; estes testes são stdlib de propósito).
-    Cada item da matriz em YAML é um bloco "ambiente: X" seguido de
-    "overlay:", "kubeconfig:" e "imagem:".
+
+def test_cada_ambiente_tem_job_proprio_com_secret_e_overlay(workflow):
+    """Cada job estático precisa do environment, do secret e do overlay certos.
+
+    Sem PyYAML: o job de integração do CI não instala e o contrato é stdlib.
     """
-    # `workflow.index("include:")` casaria o primeiro `include` do arquivo (do
-    # helm, por exemplo). Ancora no job de deploy.
-    inicio = workflow.index("  deploy:")
-    trecho = workflow[inicio : workflow.index("    steps:", inicio)]
-    trecho = trecho[trecho.index("include:") :]
-
-    # O split consome o "- ambiente: <valor>", então o valor vem do grupo do
-    # split e os demais campos do bloco.
-    itens = []
-    partes = re.split(r"^\s+-\s+ambiente:\s*(\S+)", trecho, flags=re.MULTILINE)
-    for valor, bloco in zip(partes[1::2], partes[2::2]):
-        campos = dict(
-            re.findall(r"^\s+(overlay|kubeconfig|imagem):\s*(\S+)", bloco, re.MULTILINE)
+    for job, (ref, environment, overlay, secret) in DEPLOYS.items():
+        bloco = _bloco_do_job(workflow, job)
+        assert f"environment: {environment}" in bloco, (
+            f"{job}: environment deve ser '{environment}'"
         )
-        campos["ambiente"] = valor
-        itens.append(campos)
-    por_ambiente = {item["ambiente"]: item for item in itens}
-
-    assert set(por_ambiente) == set(AMBIENTES.values()), (
-        f"ambientes divergentes: {sorted(por_ambiente)}"
-    )
-    for overlay, ambiente in AMBIENTES.items():
-        item = por_ambiente[ambiente]
-        assert item["overlay"] == overlay, f"{ambiente} deve usar overlay {overlay}"
-        assert item["kubeconfig"] == f"KUBECONFIG_{overlay.upper()}", (
-            f"{ambiente} deve ler KUBECONFIG_{overlay.upper()}"
-        )
+        assert ref in bloco, f"{job}: deve disparar em {ref}"
+        assert f"secrets.{secret}" in bloco, f"{job}: falta secrets.{secret}"
         assert (OVERLAYS / overlay / "kustomization.yaml").exists(), (
-            f"overlay {overlay} não existe em k8s/overlays"
+            f"overlay {overlay} não existe"
         )
 
 
-def test_todo_overlay_mapeia_agent_ingest(workflow):
-    """O ingest usa a imagem do redator; sem entrada própria, fica na tag do base.
-
-    Foi assim que o pod de ingest subiu com a tag errada em dev.
-    """
-    for overlay in AMBIENTES:
-        texto = (OVERLAYS / overlay / "kustomization.yaml").read_text(encoding="utf-8")
-        assert "name: agent-ingest" in texto, (
-            f"overlay {overlay} não mapeia agent-ingest (usa a imagem do redator)"
-        )
+def test_prod_nao_promove_prerelease(workflow):
+    """Guarda dupla: o job de prod também recusa tag com hífen."""
+    bloco = _bloco_do_job(workflow, "deploy-prod")
+    assert "contains(github.ref_name, '-')" in bloco
 
 
-def test_overlay_dev_repuxa_imagem(workflow):
+# --------------------------------------------------------------------------
+# Overlays
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("overlay", ["dev", "hml", "prod"])
+def test_overlay_mapeia_agent_ingest(overlay):
+    """O ingest usa a imagem do redator; sem entrada própria, fica na tag do base."""
+    texto = (OVERLAYS / overlay / "kustomization.yaml").read_text(encoding="utf-8")
+    assert "name: agent-ingest" in texto, f"overlay {overlay} não mapeia agent-ingest"
+
+
+@pytest.mark.parametrize("overlay", ["dev", "hml"])
+def test_tags_moveis_repuxam_imagem(overlay):
     """Tag mutável + IfNotPresent = nó roda código em cache (já aconteceu)."""
-    dev = (OVERLAYS / "dev" / "kustomization.yaml").read_text(encoding="utf-8")
-    hml = (OVERLAYS / "hml" / "kustomization.yaml").read_text(encoding="utf-8")
-    assert "imagePullPolicy: Always" in dev
-    assert "imagePullPolicy: Always" in hml
+    texto = (OVERLAYS / overlay / "kustomization.yaml").read_text(encoding="utf-8")
+    assert "imagePullPolicy: Always" in texto
