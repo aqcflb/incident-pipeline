@@ -68,19 +68,19 @@ def test_latest_desligado_no_flavor(workflow):
 def test_sha_tag_so_na_branch_dev(workflow):
     """`{{branch}}` é vazio em push de tag -> '-<sha>' = referência inválida."""
     assert "type=sha,prefix=dev-" in workflow
-    linha = [ln for ln in workflow.splitlines() if "type=sha,prefix=dev-" in ln][0]
+    linha = next(ln for ln in workflow.splitlines() if "type=sha,prefix=dev-" in ln)
     assert "github.ref_type == 'branch'" in linha
     assert "refs/heads/dev" in linha
 
 
 def test_latest_so_na_demo(workflow):
-    linha = [ln for ln in workflow.splitlines() if "value=latest" in ln][0]
+    linha = next(ln for ln in workflow.splitlines() if "value=latest" in ln)
     assert "refs/heads/demo" in linha
 
 
 def test_production_so_em_tag_estavel(workflow):
     """Um beta NÃO pode mover o ponteiro de produção."""
-    linha = [ln for ln in workflow.splitlines() if "pattern=production" in ln][0]
+    linha = next(ln for ln in workflow.splitlines() if "pattern=production" in ln)
     assert "refs/tags/v" in linha
     # o guarda de prerelease: hífen no nome da tag
     assert "contains(github.ref_name, '-')" in linha
