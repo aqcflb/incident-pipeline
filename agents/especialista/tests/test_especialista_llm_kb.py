@@ -81,6 +81,8 @@ class TestEspecialistaLlmLocalEKb:
         fake_openai_cls.assert_called_once_with(
             base_url="http://ollama.internal:11434/v1",
             api_key="local-openai-compatible",
+            timeout=60.0,
+            max_retries=1,
         )
 
     def test_prompt_delimita_log_e_valida_json_de_saida(self):

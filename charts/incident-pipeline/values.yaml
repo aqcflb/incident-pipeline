@@ -10,7 +10,7 @@ image:
 imagePullSecrets: []
 
 # Secret já existente no namespace contendo chaves opcionais:
-# google-chat-webhook-url, slack-webhook-url, teams-webhook-url,
+# google-chat-webhook-url, discord-webhook-url, slack-webhook-url, teams-webhook-url,
 # jira-url, jira-user, jira-token, smtp-host, smtp-port, smtp-user,
 # smtp-pass, email-from, email-to, openai-api-key, anthropic-api-key,
 # ingest-auth-token.
@@ -81,6 +81,8 @@ agents:
     modeloLlm: "gpt-4"
     # Para LLM local/corporativo OpenAI-compatible (Ollama, vLLM, LiteLLM):
     llmBaseUrl: ""
+    llmTimeoutSeconds: 60
+    llmMaxRetries: 1
     resources:
       requests:
         cpu: 100m

@@ -91,6 +91,14 @@ patches:
     target:
       kind: Deployment
       name: agent-handoff
+  # B-21: em produção o Secret vem de fora do kustomize (SealedSecret/Vault).
+  # Remover o Secret vazio do base evita zerar webhooks/chaves a cada `apply`.
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: agent-secrets
 
 configMapGenerator:
   - name: agent-config

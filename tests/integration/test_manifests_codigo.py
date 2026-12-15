@@ -137,3 +137,41 @@ def test_versao_uniforme_em_todos_os_pacotes():
         versoes.add(achado.group(1))
 
     assert len(versoes) == 1, f"versões divergentes entre pacotes: {sorted(versoes)}"
+
+
+def test_paridade_envs_helm_e_kustomize():
+    """B-18 / B-22: envs críticas de LLM e canais precisam existir em Helm e kustomize."""
+    helm_deployments = (
+        RAIZ / "charts" / "incident-pipeline" / "templates" / "deployments.yaml"
+    ).read_text(encoding="utf-8")
+    k8s_especialista = (K8S_BASE / "especialista-deployment.yaml").read_text(encoding="utf-8")
+    k8s_handoff = (K8S_BASE / "handoff-deployment.yaml").read_text(encoding="utf-8")
+    k8s_all = k8s_especialista + "\n" + k8s_handoff
+
+    obrigatorias = (
+        "LLM_BASE_URL",
+        "LLM_TIMEOUT_SECONDS",
+        "LLM_MAX_RETRIES",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "CANAIS",
+        "GOOGLE_CHAT_WEBHOOK_URL",
+        "DISCORD_WEBHOOK_URL",
+        "SLACK_WEBHOOK_URL",
+        "TEAMS_WEBHOOK_URL",
+        "HTTP_IP_FAMILY",
+    )
+    for env in obrigatorias:
+        assert env in helm_deployments, f"{env} ausente no chart Helm"
+        assert env in k8s_all, f"{env} ausente em k8s/base/"
+
+
+def test_prod_overlay_nao_gera_secret_vazio():
+    """B-21: overlay de prod deve remover o Secret vazio do base (evita zerar credenciais)."""
+    prod_kust = (RAIZ / "k8s" / "overlays" / "prod" / "kustomization.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert "$patch: delete" in prod_kust
+    assert "kind: Secret" in prod_kust
+    assert "name: agent-secrets" in prod_kust
+

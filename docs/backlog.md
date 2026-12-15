@@ -222,25 +222,23 @@ lado. Isso promove **B-18** de "candidato" para o primeiro item de P0.
 
 ### P0 — sem isso, não é 1.0
 
-- **B-18 · Um único caminho de deploy.** Helm e kustomize divergem (foi assim
-  que o wiring de LLM ficou ausente só no kustomize por várias versões). Opções:
-  (a) chart Helm como único caminho e kustomize vira só exemplo; (b) `helm
-  template` versionado no repo e o kustomize consome o resultado. Requisito:
-  teste de paridade de env/recursos entre os dois caminhos.
-- **B-14 · Política de dados para LLM externo.** Bloqueia uso com alertas reais
-  de produção: definir o que pode sair da rede, qual provedor é aceito e como
-  auditar a origem da análise.
-- **B-15 · Timeout explícito no cliente LLM.** O default do SDK (10 min) trava
-  a fila; precisa de limite curto + uma tentativa + fallback.
-- **B-21 · Gestão de secret que não zera.** Hoje `kubectl apply -k` regenera
-  o Secret vazio e apaga o webhook. Enquanto isso existir, todo deploy é um
-  incidente esperando acontecer. Opções: `secretGenerator` fora do overlay de
-  prod, `hash` desligado com `SealedSecret`, ou um `doctor` que falha o apply
-  quando o secret está vazio.
-- **B-22 · Paridade de canais entre k8s e compose.** Hoje o compose entrega em
-  Google Chat e Discord por padrão (sink local); o cluster tem `CANAIS` fixo em
-  `google_chat` e o Discord exige preencher o secret à mão. Alinhar o default e
-  documentar o caminho único.
+- **B-18 · Um único caminho de deploy — RESOLVIDO.** Chart Helm
+  (`charts/incident-pipeline`) definido como caminho canônico de produção/GitOps;
+  `k8s/` mantido para dev/exemplo com teste automatizado de paridade de envs
+  entre Helm e kustomize (`test_paridade_envs_helm_e_kustomize`).
+- **B-14 · Política de dados para LLM externo — RESOLVIDO.** Documentada em
+  `docs/politica-dados-llm.md` (opt-in `USAR_LLM=false`, sanitização obrigatória,
+  classificação de provedores e auditoria via `origem_analise`).
+- **B-15 · Timeout explícito no cliente LLM — RESOLVIDO.** `LLM_TIMEOUT_SECONDS`
+  (default `60`) e `LLM_MAX_RETRIES` (default `1`) passados ao cliente OpenAI/Anthropic
+  e declarados no Helm e no kustomize, com fallback automático para KB estática.
+- **B-21 · Gestão de secret que não zera — RESOLVIDO.** Overlay de `prod`
+  (`k8s/overlays/prod/kustomization.yaml`) remove o `Secret` vazio do base via
+  `$patch: delete` (validado em `test_prod_overlay_nao_gera_secret_vazio`),
+  alinhado ao `existingSecret` do Helm.
+- **B-22 · Paridade de canais entre k8s e compose — RESOLVIDO.** `DISCORD_WEBHOOK_URL`
+  adicionado ao Helm (`deployments.yaml` e `values.yaml`), alinhando default
+  `CANAIS=google_chat` e suporte a Google Chat + Discord entre compose, Helm e kustomize.
 
 ### P1 — observabilidade e operação
 

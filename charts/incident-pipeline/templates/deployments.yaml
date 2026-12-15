@@ -250,6 +250,10 @@ spec:
               value: {{ .Values.agents.especialista.usarLlm | quote }}
             - name: MODELO_LLM
               value: {{ .Values.agents.especialista.modeloLlm | quote }}
+            - name: LLM_TIMEOUT_SECONDS
+              value: {{ .Values.agents.especialista.llmTimeoutSeconds | default 60 | quote }}
+            - name: LLM_MAX_RETRIES
+              value: {{ .Values.agents.especialista.llmMaxRetries | default 1 | quote }}
             {{- if .Values.agents.especialista.llmBaseUrl }}
             - name: LLM_BASE_URL
               value: {{ .Values.agents.especialista.llmBaseUrl | quote }}
@@ -371,6 +375,7 @@ spec:
             {{- if $secret }}
             {{- range $env := list
               (dict "name" "GOOGLE_CHAT_WEBHOOK_URL" "key" "google-chat-webhook-url")
+              (dict "name" "DISCORD_WEBHOOK_URL" "key" "discord-webhook-url")
               (dict "name" "SLACK_WEBHOOK_URL" "key" "slack-webhook-url")
               (dict "name" "TEAMS_WEBHOOK_URL" "key" "teams-webhook-url")
               (dict "name" "JIRA_URL" "key" "jira-url")
