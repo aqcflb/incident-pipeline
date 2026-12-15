@@ -1,0 +1,56 @@
+name: Pages - landing page
+
+# Publica docs/ como GitHub Pages. A landing (docs/index.html) é autocontida:
+# sem build, sem dependência, sem CDN. Os links de documentação apontam para o
+# GitHub (que renderiza Markdown), então não há gerador de site para manter.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/index.html"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verifica que a landing existe e é autocontida
+        run: |
+          test -f docs/index.html || { echo "::error::docs/index.html ausente"; exit 1; }
+          # Sem recursos externos: uma landing que depende de CDN quebra offline
+          # e adiciona superfície de terceiro a uma página de projeto.
+          if grep -Eq '<(script|link)[^>]+(src|href)="https?://' docs/index.html; then
+            echo "::error::docs/index.html referencia recurso externo (CDN). Mantenha autocontida."
+            grep -En '<(script|link)[^>]+(src|href)="https?://' docs/index.html
+            exit 1
+          fi
+          echo "ok: landing autocontida"
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>incident-pipeline — sanitiza, classifica e entrega incidentes</title>
+<meta name="description" content="Pipeline open source de micro-agentes que remove credenciais de logs, classifica o incidente, sugere causa raiz e entrega no canal do time.">
+<style>
+  :root {
+    --bg: #0d1117; --bg-soft: #161b22; --borda: #30363d;
+    --texto: #e6edf3; --texto-soft: #9198a1;
+    --acento: #58a6ff; --ok: #3fb950; --aviso: #d29922; --erro: #f85149;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#fff; --bg-soft:#f6f8fa; --borda:#d1d9e0; --texto:#1f2328;
+            --texto-soft:#59636e; --acento:#0969da; --ok:#1a7f37; --aviso:#9a6700; --erro:#cf222e; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--texto);
+    font: 16px/1.65 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+  a { color: var(--acento); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: var(--mono); font-size: .9em; background: var(--bg-soft);
+         border: 1px solid var(--borda); border-radius: 6px; padding: .12em .35em; }
+  pre { background: var(--bg-soft); border: 1px solid var(--borda); border-radius: 8px;
+        padding: 16px; overflow-x: auto; }
+  pre code { background: none; border: 0; padding: 0; font-size: .88rem; }
+  h1, h2, h3 { line-height: 1.25; letter-spacing: -.015em; }
+  h2 { font-size: 1.6rem; margin: 3.2rem 0 1rem; padding-top: 1.2rem;
+       border-top: 1px solid var(--borda); }
+  h3 { font-size: 1.1rem; margin: 1.8rem 0 .5rem; }
+
+  header.hero { padding: 72px 0 48px; border-bottom: 1px solid var(--borda); }
+  .badge { display: inline-block; font-size: .78rem; letter-spacing: .04em;
+           text-transform: uppercase; color: var(--texto-soft);
+           border: 1px solid var(--borda); border-radius: 999px; padding: .2rem .7rem; }
+  .hero h1 { font-size: clamp(2rem, 5vw, 3rem); margin: 1rem 0 .6rem; }
+  .hero p.sub { font-size: 1.15rem; color: var(--texto-soft); max-width: 60ch; margin: 0 0 1.8rem; }
+  .botoes { display: flex; flex-wrap: wrap; gap: .75rem; }
+  .btn { display: inline-block; padding: .6rem 1.1rem; border-radius: 8px;
+         border: 1px solid var(--borda); font-weight: 600; font-size: .95rem; }
+  .btn.primario { background: var(--acento); border-color: var(--acento); color: #fff; }
+  .btn.primario:hover { text-decoration: none; filter: brightness(1.1); }
+
+  .fluxo { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; margin: 1.5rem 0; }
+  .etapa { flex: 1 1 150px; background: var(--bg-soft); border: 1px solid var(--borda);
+           border-radius: 8px; padding: .9rem 1rem; }
+  .etapa b { display: block; font-size: .95rem; }
+  .etapa span { font-size: .8rem; color: var(--texto-soft); }
+  .seta { align-self: center; color: var(--texto-soft); }
+
+  table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: .92rem; }
+  th, td { text-align: left; padding: .55rem .7rem; border-bottom: 1px solid var(--borda); }
+  th { color: var(--texto-soft); font-weight: 600; font-size: .82rem;
+       text-transform: uppercase; letter-spacing: .03em; }
+
+  .grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; }
+  .card { background: var(--bg-soft); border: 1px solid var(--borda);
+          border-radius: 8px; padding: 1.1rem 1.2rem; }
+  .card h3 { margin-top: 0; }
+
+  .aviso-box { border-left: 3px solid var(--aviso); background: var(--bg-soft);
+               padding: .9rem 1.1rem; border-radius: 0 8px 8px 0; margin: 1.2rem 0; }
+  .aviso-box p { margin: 0; }
+  .ok { color: var(--ok); } .nao { color: var(--erro); } .parcial { color: var(--aviso); }
+
+  footer { border-top: 1px solid var(--borda); margin-top: 4rem; padding: 2rem 0 3rem;
+           color: var(--texto-soft); font-size: .88rem; }
+  footer a { color: var(--texto-soft); text-decoration: underline; }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <span class="badge">Open source · Apache 2.0</span>
+    <h1>incident-pipeline</h1>
+    <p class="sub">
+      Logs de incidente chegam com senha dentro, sem contexto e sem dono.
+      Este pipeline remove as credenciais, classifica o problema, sugere a causa
+      raiz e entrega no canal onde o time já trabalha.
+    </p>
+    <div class="botoes">
+      <a class="btn primario" href="https://github.com/iamcflb/incident-pipeline">Ver no GitHub</a>
+      <a class="btn" href="#instalar">Instalar</a>
+      <a class="btn" href="https://github.com/iamcflb/incident-pipeline/blob/main/docs/visao.md">O que é (e o que não é)</a>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <h2 id="problema">O problema</h2>
+  <p>Quando um pipeline quebra, três coisas dão errado ao mesmo tempo:</p>
+  <div class="grade">
+    <div class="card">
+      <h3>O log tem segredo</h3>
+      <p>Senha em string de conexão, token em header, JWT, chave de API. E ele é
+         copiado para o chat, para o ticket, para o histórico.</p>
+    </div>
+    <div class="card">
+      <h3>Alguém precisa triar</h3>
+      <p>É Airflow? Kubernetes? Spark? Qual a severidade? Isso é feito no olho,
+         às 3 da manhã, por quem estava de plantão.</p>
+    </div>
+    <div class="card">
+      <h3>Quem resolve precisa de contexto</h3>
+      <p>Recebe 400 linhas de log em vez de "scheduler parado, reinicie o
+         webserver e verifique a conexão com o banco".</p>
+    </div>
+  </div>
+
+  <h2 id="como-funciona">Como funciona</h2>
+  <p>Cinco etapas, cada uma um processo independente, coordenadas por arquivos
+     num volume compartilhado:</p>
+  <div class="fluxo">
+    <div class="etapa"><b>Ingest</b><span>recebe HTTP / Alertmanager</span></div>
+    <span class="seta">→</span>
+    <div class="etapa"><b>Redator</b><span>remove segredos</span></div>
+    <span class="seta">→</span>
+    <div class="etapa"><b>Triador</b><span>domínio e severidade</span></div>
+    <span class="seta">→</span>
+    <div class="etapa"><b>Especialista</b><span>causa raiz</span></div>
+    <span class="seta">→</span>
+    <div class="etapa"><b>Handoff</b><span>entrega no canal</span></div>
+  </div>
+
+  <table>
+    <thead>
+      <tr><th>Etapa</th><th>Faz</th><th>Garantia</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><b>Ingest</b></td><td>recebe <code>POST /ingest</code> e webhooks do Alertmanager</td><td>grava atômico, nunca arquivo pela metade</td></tr>
+      <tr><td><b>Redator</b></td><td>remove senhas, tokens, JWT, chaves AWS, URLs de banco</td><td>o log bruto <b>nunca</b> é copiado para a saída</td></tr>
+      <tr><td><b>Triador</b></td><td>domínio, severidade, confiança, ambiguidade</td><td>heurística calibrável por palavras-chave</td></tr>
+      <tr><td><b>Especialista</b></td><td>causa raiz, solução, ações imediatas e preventivas</td><td>LLM opcional; sem chave usa base estática</td></tr>
+      <tr><td><b>Handoff</b></td><td>entrega no canal configurado</td><td>retenta em backoff; nunca "entrega" sem confirmar</td></tr>
+    </tbody>
+  </table>
+
+  <p>O que separa de um script de <code>grep</code>: <b>idempotência</b>
+     (reiniciar não reprocessa), <b>lease entre réplicas</b> (um incidente nunca
+     vira dois tickets) e <b>redação antes de qualquer saída</b> — inclusive
+     antes do LLM.</p>
+
+  <h2 id="instalar">Instalar</h2>
+
+  <h3>Local (sem cluster, sem credencial)</h3>
+  <p>O caminho mais curto para ver funcionando:</p>
+  <pre><code>git clone https://github.com/iamcflb/incident-pipeline.git
+cd incident-pipeline
+make demo</code></pre>
+  <p>Isso sobe o pipeline completo, envia um incidente de exemplo e entrega em
+     dois canais locais (Google Chat e Discord simulados). Em ~10 s os
+     artefatos estão em <code>data/out/</code> e a entrega em
+     <code>data/out/entregas/</code>.</p>
+  <pre><code>make entregas          # o que o collector recebeu
+make ultima-entrega    # última entrega legível
+make logs              # logs de todos os serviços
+make down              # derruba (mantém ./data)</code></pre>
+
+  <h3>Kubernetes</h3>
+  <p>Existem três overlays. O nome da imagem diz o ambiente:</p>
+  <table>
+    <thead>
+      <tr><th>Overlay</th><th>Imagem</th><th>Réplicas</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>k8s/overlays/dev</code></td><td><code>dev-&lt;sha7&gt;</code></td><td>1</td></tr>
+      <tr><td><code>k8s/overlays/hml</code></td><td><code>demo</code></td><td>2 + ingest</td></tr>
+      <tr><td><code>k8s/overlays/prod</code></td><td><code>production</code></td><td>3/3/2/3</td></tr>
+    </tbody>
+  </table>
+  <pre><code>microk8s kubectl apply -k k8s/overlays/hml
+microk8s kubectl -n agent-system get pods</code></pre>
+
+  <div class="aviso-box">
+    <p><b>Imagens.</b> O CI publica em <code>ghcr.io/iamcflb/incident-pipeline/agent-*</code>.
+       Enquanto o pacote estiver privado, o cluster não puxa sem credencial.
+       Nesse caso, construa localmente:</p>
+  </div>
+  <pre><code>make docker-build REGISTRY=localhost:5000 TAG=dev
+make docker-push   REGISTRY=localhost:5000 TAG=dev
+make deploy-dev</code></pre>
+
+  <h3>Enviar um incidente</h3>
+  <pre><code>curl -X POST http://127.0.0.1:8081/ingest \
+  -H 'Content-Type: text/plain' \
+  --data-binary $'ERROR - senha=x token=y\nDAG etl_clientes task load failed'</code></pre>
+  <p>Ou aponte o webhook do Alertmanager para
+     <code>POST /alerts/alertmanager</code>.</p>
+
+  <h2 id="canais">Canais de entrega</h2>
+  <p>Google Chat, Discord, Slack, Teams, Jira e e-mail. Cada canal tem seu
+     formato nativo (card do Chat, embed do Discord, issue do Jira) e só é
+     considerado entregue quando o canal confirma.</p>
+  <p>Sem canal configurado, o incidente <b>não é perdido</b>: o handoff fica em
+     backoff e retenta até alguém configurar. É o comportamento correto, mas
+     significa que ele não fecha sozinho.</p>
+
+  <h2 id="limites">Limites (leia antes de adotar)</h2>
+  <p>Documentação honesta economiza tempo dos dois lados:</p>
+  <table>
+    <thead><tr><th>O que</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Escalonamento automático (HPA/KEDA)</td><td class="nao">não implementado — réplicas estáticas</td></tr>
+      <tr><td>S3 e Kafka (Fase 2)</td><td class="nao">não implementados</td></tr>
+      <tr><td>Postgres para metadados</td><td class="nao">não implementado</td></tr>
+      <tr><td>Multi-nó (PVC <code>ReadWriteOnce</code>)</td><td class="parcial">exige todos os pods no mesmo nó</td></tr>
+      <tr><td>RBAC granular por agente</td><td class="parcial">least privilege por ausência de permissão</td></tr>
+      <tr><td>Redação de credenciais, lease, idempotência</td><td class="ok">implementado e testado</td></tr>
+      <tr><td>Entrega com confirmação do canal</td><td class="ok">implementado e testado</td></tr>
+    </tbody>
+  </table>
+  <p>Detalhe completo em
+     <a href="https://github.com/iamcflb/incident-pipeline/blob/main/docs/visao.md">visão</a>
+     e nos <a href="https://github.com/iamcflb/incident-pipeline/blob/main/docs/adr/README.md">ADRs</a>.</p>
+
+  <h2 id="docs">Documentação</h2>
+  <div class="grade">
+    <div class="card"><h3><a href="https://github.com/iamcflb/incident-pipeline/blob/main/docs/visao.md">O que é o projeto</a></h3><p>Problema, público, para quem não é, critério de pronto.</p></div>
+    <div class="card"><h3><a href="https://github.com/iamcflb/incident-pipeline/blob/main/docs/guia-de-uso.md">Guia de uso</a></h3><p>Enviar, acompanhar, ler artefatos, configurar canal.</p></div>
+    <div class="card"><h3><a href="https://github.com/iamcflb/incident-pipeline/blob/main/docs/operacao/ambiente-local-docker-compose.md">Ambiente local</a></h3><p><code>make up</code>, <code>make demo</code>, observabilidade.</p></div>
+    <div class="card"><h3><a href="https://github.com/iamcflb/incident-pipeline/blob/main/docs/adr/README.md">ADRs</a></h3><p>Decisões de arquitetura, com status real de implementação.</p></div>
+    <div class="card"><h3><a href="https://github.com/iamcflb/incident-pipeline/blob/main/docs/backlog.md">Backlog</a></h3><p>O que falta para a v1.0.0, priorizado.</p></div>
+    <div class="card"><h3><a href="https://github.com/iamcflb/incident-pipeline/blob/main/CHANGELOG.md">Changelog</a></h3><p>O que mudou em cada versão, com limitações declaradas.</p></div>
+  </div>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Apache 2.0 · <a href="https://github.com/iamcflb/incident-pipeline">github.com/iamcflb/incident-pipeline</a>
+       · feito para times que leem os próprios incidentes</p>
+  </div>
+</footer>
+
+</body>
+</html>

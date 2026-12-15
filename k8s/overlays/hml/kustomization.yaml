@@ -47,17 +47,21 @@ configMapGenerator:
   - log-level=INFO
   - s3-bucket=agent-incidents-hml
 images:
-  - name: agent-ingest
-    newName: agent-redator
-    newTag: latest
   - name: agent-redator
-    newTag: latest
+    newName: ghcr.io/iamcflb/incident-pipeline/agent-redator
+    newTag: demo
   - name: agent-triador
-    newTag: latest
+    newName: ghcr.io/iamcflb/incident-pipeline/agent-triador
+    newTag: demo
   - name: agent-especialista
-    newTag: latest
+    newName: ghcr.io/iamcflb/incident-pipeline/agent-especialista
+    newTag: demo
   - name: agent-handoff
-    newTag: latest
+    newName: ghcr.io/iamcflb/incident-pipeline/agent-handoff
+    newTag: demo
+  - name: agent-ingest
+    newName: ghcr.io/iamcflb/incident-pipeline/agent-redator
+    newTag: demo
 labels:
 - pairs:
     environment: hml

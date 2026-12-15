@@ -39,27 +39,49 @@ O que diferencia de um script de grep: **idempotência** (reiniciar não
 reprocessa), **lease entre réplicas** (um incidente nunca vira dois tickets) e
 **redação antes de qualquer saída** — inclusive antes do LLM.
 
+## Modelo do projeto
+
+**Projeto open source (Apache 2.0).** Qualquer pessoa ou time pode instalar,
+usar e modificar. Não é SaaS, não tem plano pago, não tem telemetria, não
+"chama casa": as credenciais e os logs ficam no seu cluster.
+
+O que existe é o que está no repositório — não há serviço hospedado por trás.
+
+### Três ambientes, três finalidades
+
+| Ambiente | Imagem | Para quê |
+|---|---|---|
+| `dev` (branch `dev`) | `dev-<sha7>` | desenvolvimento: commit rastreável, 1 réplica |
+| **demo** (branch `main`) | `demo` | **vitrine**: um ambiente que fica no ar para demonstrar e validar mudanças |
+| `production` (tag estável) | `production` | uso real de quem adotou |
+
+O ambiente **demo** não é o produto: é a instância pública onde o projeto se
+mostra funcionando (e onde as mudanças da `main` são validadas antes de virar
+release). Quem adota o projeto não depende dele — instala no próprio ambiente.
+
 ## Para quem é
 
-- Times de plataforma/SRE de **baixa escala**: dezenas a algumas centenas de
-  incidentes por dia, onde um humano ainda lê a maioria.
+- Times de plataforma/SRE com **dezenas a algumas centenas de incidentes por
+  dia**, onde um humano ainda lê a maioria.
 - Ambientes onde o log **não pode sair** da rede sem sanitização.
-- Quem precisa de trilha auditável de "o que foi entregue e com que conteúdo"
-  sem montar um stack de observabilidade completo.
+- Quem quer uma esteira pronta e auditável de "sanitizar → classificar →
+  analisar → entregar" sem montar um stack de observabilidade completo.
+- Quem quer **ler o código** antes de confiar nele: são ~5 mil linhas de
+  Python + stdlib, sem framework web, sem dependência pesada.
 
 ## Para quem **não** é
 
-Seção importante: é melhor recusar cedo do que frustrar depois.
+Recusar cedo evita frustração depois:
 
 - **Alta escala** (milhares de eventos/dia): a coordenação é por arquivo em PVC
   `ReadWriteOnce`; todos os agentes precisam cair no mesmo nó. S3/Kafka estão
   na Fase 2 e **não** implementados.
-- **Quem precisa de escalonamento automático**: HPA/KEDA estão no ADR 005 como
-  proposta, **não implementados**. Hoje são réplicas estáticas.
-- **Quem já tem um pipeline de incidentes maduro** (PagerDuty + runbooks +
-  Observability completa): aqui não há substituição disso.
-- **Substituir um APM/tracing**: o pipeline não correlaciona traces; ele
-  processa um texto de incidente.
+- **Quem precisa de escalonamento automático**: HPA/KEDA são proposta (ADR 005),
+  **não implementados**. Hoje são réplicas estáticas.
+- **Quem quer uma solução hospedada** (plug-and-play, sem operar nada): aqui é
+  software para instalar, não serviço.
+- **Quem já tem incident response maduro** (PagerDuty + runbooks + APM): isto
+  não substitui nenhum deles.
 
 ## Como saber se está funcionando
 

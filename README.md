@@ -7,7 +7,7 @@
 
 > **Pipeline de processamento de incidentes técnicos** — Ingest → Sanitização → Classificação → Análise de Causa Raiz → Handoff (Jira/Slack/Email)
 
-**Documentação:** [O que é o projeto](docs/visao.md) · [Guia de uso](docs/guia-de-uso.md) · [ADRs](docs/adr/README.md) · [Backlog](docs/backlog.md) · [Ambiente local](docs/operacao/ambiente-local-docker-compose.md) · [Contribuir](CONTRIBUTING.md) · [Segurança](SECURITY.md) · [Retomar ambiente](ops/COMO-RETOMAR.md)
+**Site:** <https://iamcflb.github.io/incident-pipeline/> · **Documentação:** [O que é o projeto](docs/visao.md) · [Guia de uso](docs/guia-de-uso.md) · [ADRs](docs/adr/README.md) · [Backlog](docs/backlog.md) · [Ambiente local](docs/operacao/ambiente-local-docker-compose.md) · [Contribuir](CONTRIBUTING.md) · [Segurança](SECURITY.md) · [Retomar ambiente](ops/COMO-RETOMAR.md)
 
 ---
 

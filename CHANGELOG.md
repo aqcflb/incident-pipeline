@@ -8,6 +8,12 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
 
 ### Adicionado
 
+- **Landing page** (`docs/index.html`) + workflow `pages.yml`: página única
+  autocontida (sem CDN, sem gerador de site), publicada no GitHub Pages.
+  Apresenta problema, fluxo, instalação, canais e — principalmente — os
+  **limites** (HPA/Kafka/Postgres não implementados).
+  Ativação inicial é manual (Settings → Pages → Source: GitHub Actions); ver
+  `docs/operacao/publicar-landing-page.md`.
 - **`docs/visao.md`** — o que o projeto é, para quem é e para quem **não** é,
   com as limitações de Fase 2 declaradas e o critério de pronto da v1.0.0.
 - **`docs/adr/README.md`** — índice com status real de cada ADR

@@ -101,17 +101,21 @@ configMapGenerator:
       - s3-bucket=agent-incidents-prod
 
 images:
-  - name: agent-ingest
-    newName: agent-redator
-    newTag: latest
   - name: agent-redator
-    newTag: latest
+    newName: ghcr.io/iamcflb/incident-pipeline/agent-redator
+    newTag: production
   - name: agent-triador
-    newTag: latest
+    newName: ghcr.io/iamcflb/incident-pipeline/agent-triador
+    newTag: production
   - name: agent-especialista
-    newTag: latest
+    newName: ghcr.io/iamcflb/incident-pipeline/agent-especialista
+    newTag: production
   - name: agent-handoff
-    newTag: latest
+    newName: ghcr.io/iamcflb/incident-pipeline/agent-handoff
+    newTag: production
+  - name: agent-ingest
+    newName: ghcr.io/iamcflb/incident-pipeline/agent-redator
+    newTag: production
 labels:
   - pairs:
       environment: production
