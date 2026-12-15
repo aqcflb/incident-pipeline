@@ -5,12 +5,19 @@ O workflow `.github/workflows/pages.yml` valida e publica.
 
 ## Ativação (uma vez, pelo dono do repositório)
 
-O PAT usado no desenvolvimento não tem escopo para isso (`403` em
-`POST /repos/.../pages`), então a ativação inicial é manual:
+**Testado em 2026-12-15:** tanto o PAT quanto o `GITHUB_TOKEN` do workflow
+retornam `403` / `Resource not accessible by integration` em `POST /pages`.
+`enablement: true` no `configure-pages` **não** resolve — a criação do site
+exige permissão que o token do repositório não tem. A ativação inicial é
+manual, uma vez:
 
 1. **Settings → Pages**
 2. Em *Build and deployment* → **Source: GitHub Actions**
 3. Salve. O workflow roda em seguida (ou dispare em *Actions → Pages → Run workflow*).
+
+Depois disso o workflow publica sozinho em cada push que mexer em `docs/`.
+Enquanto o Pages não estiver ligado, o job `Pages - landing page` fica
+**vermelho** — é esperado, não é bug de código.
 
 URL final: <https://iamcflb.github.io/incident-pipeline/>
 
