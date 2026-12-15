@@ -39,7 +39,12 @@ jobs:
           fi
           echo "ok: landing autocontida"
 
+      # `enablement: true` habilita o Pages se ainda não estiver ligado. Sem
+      # isso o job falha com "Get Pages site failed" quando ninguém fez o passo
+      # manual em Settings -> Pages (foi o que aconteceu no primeiro run).
       - uses: actions/configure-pages@v5
+        with:
+          enablement: true
 
       - uses: actions/upload-pages-artifact@v3
         with:
