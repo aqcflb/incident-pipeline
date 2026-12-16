@@ -13,7 +13,7 @@ patches:
       metadata:
         name: agent-redator
       spec:
-        replicas: 3
+        replicas: 1
         template:
           spec:
             containers:
@@ -34,7 +34,7 @@ patches:
       metadata:
         name: agent-triador
       spec:
-        replicas: 3
+        replicas: 1
         template:
           spec:
             containers:
@@ -55,7 +55,7 @@ patches:
       metadata:
         name: agent-especialista
       spec:
-        replicas: 2
+        replicas: 1
         template:
           spec:
             containers:
@@ -76,7 +76,7 @@ patches:
       metadata:
         name: agent-handoff
       spec:
-        replicas: 3
+        replicas: 1
         template:
           spec:
             containers:

@@ -112,6 +112,10 @@ ingest:
   replicas: 1
   port: 8081
   maxBytes: "2097152"
+  # Rate limit (B-29): janela fixa por IP, 429 ao exceder. 0 desliga —
+  # recomendado só em ambiente local/dev.
+  rateMax: "120"
+  rateWindow: "60"
   resources:
     requests:
       cpu: 50m

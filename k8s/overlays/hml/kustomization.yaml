@@ -7,19 +7,19 @@ namespace: agent-system
 resources:
 - ../../base
 patches:
-- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-redator\nspec:\n  replicas: 2\n  template:\n    spec:\n      containers:\n        - name: redator\n          resources:\n            requests:\n              cpu: \"200m\"\n              memory: \"256Mi\"\n            limits:\n              cpu: \"1000m\"\n              memory: \"1Gi\""
+- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-redator\nspec:\n  replicas: 1\n  template:\n    spec:\n      containers:\n        - name: redator\n          resources:\n            requests:\n              cpu: \"200m\"\n              memory: \"256Mi\"\n            limits:\n              cpu: \"1000m\"\n              memory: \"1Gi\""
   target:
     kind: Deployment
     name: agent-redator
-- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-triador\nspec:\n  replicas: 2\n  template:\n    spec:\n      containers:\n        - name: triador\n          resources:\n            requests:\n              cpu: \"200m\"\n              memory: \"512Mi\"\n            limits:\n              cpu: \"1000m\"\n              memory: \"2Gi\""
+- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-triador\nspec:\n  replicas: 1\n  template:\n    spec:\n      containers:\n        - name: triador\n          resources:\n            requests:\n              cpu: \"200m\"\n              memory: \"512Mi\"\n            limits:\n              cpu: \"1000m\"\n              memory: \"2Gi\""
   target:
     kind: Deployment
     name: agent-triador
-- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-especialista\nspec:\n  replicas: 2\n  template:\n    spec:\n      containers:\n        - name: especialista\n          resources:\n            requests:\n              cpu: \"500m\"\n              memory: \"1Gi\"\n            limits:\n              cpu: \"2000m\"\n              memory: \"4Gi\""
+- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-especialista\nspec:\n  replicas: 1\n  template:\n    spec:\n      containers:\n        - name: especialista\n          resources:\n            requests:\n              cpu: \"500m\"\n              memory: \"1Gi\"\n            limits:\n              cpu: \"2000m\"\n              memory: \"4Gi\""
   target:
     kind: Deployment
     name: agent-especialista
-- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-handoff\nspec:\n  replicas: 2\n  template:\n    spec:\n      containers:\n        - name: handoff\n          resources:\n            requests:\n              cpu: \"200m\"\n              memory: \"512Mi\"\n            limits:\n              cpu: \"1000m\"\n              memory: \"2Gi\""
+- patch: "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: agent-handoff\nspec:\n  replicas: 1\n  template:\n    spec:\n      containers:\n        - name: handoff\n          resources:\n            requests:\n              cpu: \"200m\"\n              memory: \"512Mi\"\n            limits:\n              cpu: \"1000m\"\n              memory: \"2Gi\""
   target:
     kind: Deployment
     name: agent-handoff
