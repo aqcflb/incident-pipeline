@@ -63,13 +63,24 @@ spec:
             - name: INGEST_MAX_BYTES
               value: "2097152"
             # Sem token, qualquer um no cluster pode injetar incidentes.
-            # Vazio = sem autenticação (só aceitável em dev local).
+            # Fail-closed (S-04): sem INGEST_ENV=local, o processo RECUSA subir
+            # com o secret vazio — o pod não fica pronto até o token existir.
+            - name: INGEST_ENV
+              value: "hml"
             - name: INGEST_AUTH_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: agent-secrets
                   key: ingest-auth-token
                   optional: true
+            # Rate limit ligado por padrão (B-29): a lógica do handler existia,
+            # mas o processo real rodava com `rate_max=0`. 120 req/60s por IP
+            # é folga para o Alertmanager e um freio para esgotamento de disco.
+            # INGEST_RATE_MAX=0 desliga (escolha explícita).
+            - name: INGEST_RATE_MAX
+              value: "120"
+            - name: INGEST_RATE_WINDOW
+              value: "60"
           ports:
             - name: http
               containerPort: 8081

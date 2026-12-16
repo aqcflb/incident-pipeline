@@ -7,11 +7,12 @@ no Jira para o mesmo incidente. Os testes abaixo usam processos reais — não
 threads — porque `mkdir` atômico é a primitiva que estamos exercitando, e
 threads no mesmo processo não provam nada sobre dois pods.
 """
+import json
 import time
 
 import pytest
 
-from agent_shared.leases import RegistroLeases
+from agent_shared.leases import Lease, RegistroLeases
 
 
 class TestReivindicacao:
@@ -72,11 +73,21 @@ class TestReivindicacao:
         lease_b.liberar()
 
     def test_lease_sem_arquivo_de_dono_e_considerado_expirado(self, tmp_path):
-        """Pod morreu entre o mkdir e a escrita do dono.json."""
+        """Pod morreu entre o mkdir e a escrita do dono.json.
+
+        Com a carência (CARENCIA_SEM_DONO_DEFAULT), um diretório sem dono.json
+        só é órfão depois de envelhecer. O teste força a idade via mtime para
+        não depender de sleep.
+        """
+        import os
+        import time as _time
+
         r = RegistroLeases(tmp_path / "leases")
-        # Simula o diretório criado mas sem dono.json.
         alvo = r._caminho_lease("k")
         alvo.mkdir(parents=True)
+        # Simula idade maior que a carência: mtime no passado.
+        velho = _time.time() - (r.carencia_sem_dono + 10)
+        os.utime(alvo, (velho, velho))
         assert r.reivindicar("k") is not None
 
 
@@ -244,3 +255,147 @@ class TestLimpeza:
         outro = RegistroLeases(tmp_path / "leases", ttl=600)
         assert outro.reivindicar("novo") is None, "lease válido continua ocupado"
         lease.liberar()
+
+
+class TestCorridasDoPlanoSeguranca:
+    """
+    Fase 1.3 do plano de segurança (S-03): corridas do lease que entregam o
+    mesmo arquivo a duas réplicas. Cada teste reproduce um caminho forçado
+    determinístico — sem timing, sem sleep — porque a disputa real acontece
+    entre processos e o teste precisa falhar sempre que a corrida existir.
+    """
+
+    def test_perdedor_do_rename_nao_recebe_lease(self, tmp_path, monkeypatch):
+        """
+        Dois pods disputam o mesmo lease expirado via os.rename. Só um vence;
+        o perdedor recebe FileNotFoundError e PRECISA receber None.
+
+        Bug reproduzido: `_tomar_lease_expirado` engolia o FileNotFoundError e
+        `reivindicar` devolvia Lease ao perdedor — as duas réplicas processam
+        em paralelo (duplicata com lease aparentemente saudável).
+        """
+        import os
+
+        r = RegistroLeases(tmp_path / "leases")
+        alvo = r._caminho_lease("k")
+        alvo.mkdir(parents=True)
+        (alvo / "dono.json").write_text(
+            json.dumps({"dono": "pod-morto:1:x", "expira_em": time.time() - 9999})
+        )
+
+        def rename_perdedor(src, dst):
+            raise FileNotFoundError(src)  # outro pod venceu a disputa
+
+        monkeypatch.setattr(os, "rename", rename_perdedor)
+        assert r.reivindicar("k") is None, (
+            "perdedor da disputa não pode receber lease — processaria junto com o vencedor"
+        )
+        # O perdedor não cria lease no caminho nem sobrescreve o dono antigo:
+        # o vencedor (outro pod) continua sendo o dono registrado.
+        dados = json.loads((alvo / "dono.json").read_text())
+        assert dados["dono"] == "pod-morto:1:x", (
+            "perdedor não pode se registrar como dono do lease que não tomou"
+        )
+
+    def test_dir_sem_dono_recente_e_respeitado(self, tmp_path):
+        """
+        Criador vivo entre mkdir e gravar dono.json: um diretório de lease SEM
+        dono.json e RECENTE não pode ser tomado na hora — é a janela de setup.
+
+        Bug reproduzido: `_ler_dono` devolvia {} e `_expirado({})` era True,
+        então qualquer outra réplica tomava o lease no mesmo instante em que o
+        dono legítimo começava a processar.
+        """
+        r = RegistroLeases(tmp_path / "leases", carencia_sem_dono=30.0)
+        alvo = r._caminho_lease("k")
+        alvo.mkdir(parents=True)  # sem dono.json, mtime = agora
+        assert r.reivindicar("k") is None, (
+            "lease sem dono.json e recente pode estar sendo criado agora; não tomar"
+        )
+
+    def test_dir_sem_dono_antigo_pode_ser_tomado(self, tmp_path):
+        """Passada a carência, diretório sem dono.json é tomável (pod morreu)."""
+        r = RegistroLeases(tmp_path / "leases", carencia_sem_dono=0.0)
+        alvo = r._caminho_lease("k")
+        alvo.mkdir(parents=True)
+        assert r.reivindicar("k") is not None
+
+    def test_liberar_nao_apaga_lease_de_outro_dono(self, tmp_path):
+        """
+        `liberar` sem conferir o dono apagava o lease vigente de outro pod,
+        deixando o arquivo desprotegido no meio do processamento dele.
+        """
+        dono_legitimo = RegistroLeases(tmp_path / "leases")
+        lease = dono_legitimo.reivindicar("k")
+        assert lease is not None
+
+        intruso = Lease(lease.caminho, dono="pod-intruso:9:z")
+        intruso.liberar()  # dono diferente: não pode apagar
+
+        assert lease.caminho.exists(), "lease do dono legítimo foi apagado por outrem"
+        # E o lease continua bloqueando o intruso:
+        assert RegistroLeases(tmp_path / "leases").reivindicar("k") is None
+
+    def test_liberar_proprio_lease_funciona(self, tmp_path):
+        """O dono legítimo continua conseguindo liberar o próprio lease."""
+        r = RegistroLeases(tmp_path / "leases")
+        lease = r.reivindicar("k")
+        assert lease is not None
+        lease.liberar()
+        assert not lease.caminho.exists()
+        assert r.reivindicar("k") is not None
+
+    def test_renovar_estende_expiracao(self, tmp_path):
+        """Processamento longo: dono renova o TTL antes de vencer."""
+        r = RegistroLeases(tmp_path / "leases", ttl=1)
+        lease = r.reivindicar("k")
+        assert lease is not None
+        time.sleep(0.6)
+        lease.renovar(r)  # estende expira_em para agora + ttl
+        time.sleep(0.6)  # 1.2s no total: sem renovação já teria expirado
+        outro = RegistroLeases(tmp_path / "leases", ttl=1)
+        assert outro.reivindicar("k") is None, "lease renovado continua válido"
+
+    def test_processamento_maior_que_ttl_mantem_lease(self, tmp_path):
+        """
+        O caso que motivou a renovação: processar() leva mais que o TTL
+        (LLM lento, API externa). Sem renovação automática durante o
+        processamento, outra réplica assumia o lease no meio e entregava
+        em duplicata.
+        """
+        from agent_shared.state import EstadoProcessados
+        from agent_shared.watcher import Varredura
+
+        dados = tmp_path / "data"
+        dados.mkdir()
+        (dados / "a.classificacao.json").write_text('{"dominio": "airflow"}')
+        leases_dir = tmp_path / "leases"
+
+        chamadas: list[str] = []
+
+        def processar_lento(p):
+            chamadas.append("A")
+            # B varre AGORA, enquanto A ainda processa (lease A já venceria
+            # sem renovação): precisa ser bloqueado.
+            b = Varredura(
+                "h", dados, "*.classificacao.json", lambda q: chamadas.append("B"),
+                EstadoProcessados(tmp_path / "state-b.json"),
+                leases=RegistroLeases(leases_dir, ttl=1), settle_segundos=0,
+            )
+            b.executar()
+
+        a = Varredura(
+            "h", dados, "*.classificacao.json", processar_lento,
+            EstadoProcessados(tmp_path / "state-a.json"),
+            leases=RegistroLeases(leases_dir, ttl=1), settle_segundos=0,
+        )
+        a.executar()
+        assert chamadas == ["A"], f"B roubou lease no meio do processamento: {chamadas}"
+
+    def test_limpar_expirados_respeita_carencia_sem_dono(self, tmp_path):
+        """O limpador não pode remover lease sem dono.json recém-criado."""
+        r = RegistroLeases(tmp_path / "leases", carencia_sem_dono=30.0)
+        alvo = r._caminho_lease("k")
+        alvo.mkdir(parents=True)
+        assert r.limpar_expirados() == 0, "limpador apagou lease em criação"
+        assert alvo.exists()

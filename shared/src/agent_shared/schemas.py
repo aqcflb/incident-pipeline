@@ -195,7 +195,12 @@ class TriadorConfig(AgentConfig):
 
 class EspecialistaConfig(AgentConfig):
     role: Literal[AgenteRole.ESPECIALISTA] = AgenteRole.ESPECIALISTA
-    usar_llm: bool = True
+    # False por padrão (plano de segurança, fase 0): "LLM desligado por
+    # default" vale para a BIBLIOTECA, não só para os manifests k8s. Antes o
+    # k8s/compose forçavam false, mas qualquer uso fora deles (make
+    # run-pipeline, outro consumer do pacote) subia com LLM ligado — e a
+    # análise ia, sem aprovação, ao provedor externo configurado.
+    usar_llm: bool = False
     modelo_llm: str = "gpt-4"
     llm_base_url: str | None = None
     base_conhecimento_path: str | None = None
