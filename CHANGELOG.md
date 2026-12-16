@@ -10,9 +10,12 @@ Todas as mudanças relevantes deste projeto. Formato baseado em
 
 - **Varredura de imagem com Trivy no CI (S-06)**: job `scan-images` constrói
   cada imagem **sem publicar** e bloqueia CVE crítico/alto com correção
-  disponível antes do `build-images`. Pin da `trivy-action` por SHA
-  (57a97c7e, 0.35.0) — em 03/2026 as tags da action foram envenenadas com um
-  credential stealer; o SHA fixado é o commit íntegro (Trivy 0.69.3).
+  disponível antes do `build-images`. Trivy e gitleaks rodam via **binário
+  oficial fixado por checksum SHA-256** (Trivy 0.69.3, gitleaks 8.30.1): a
+  gitleaks-action exige license em repos de organização (o job falhava em
+  licenciamento, não em achado) e em 03/2026 as tags do trivy-action foram
+  envenenadas com um credential stealer — a âncora é o checksum da release
+  oficial, conferido antes de executar.
 - **Rate limit do ingest ligado por padrão em produção (B-29)**: o handler
   sempre teve a lógica (janela fixa por IP, 429), mas o processo real rodava
   com `rate_max=0`. Fora de ambiente `local` o default agora é 120 req/60s
