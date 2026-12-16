@@ -235,26 +235,41 @@ class EspecialistaAgent:
         """Inicializa cliente LLM (OpenAI, OpenAI-compatible local/corporativo ou Anthropic)."""
         import os
 
+        timeout_s = float(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
+        max_retries = int(os.getenv("LLM_MAX_RETRIES", "1"))
+
         try:
             if self.llm_base_url:
                 from openai import OpenAI
 
                 # Endpoints locais (Ollama, vLLM, LiteLLM) aceitam API key fictícia.
                 api_key = os.getenv("OPENAI_API_KEY") or "local-openai-compatible"
-                self._llm_client = OpenAI(base_url=self.llm_base_url, api_key=api_key)
+                self._llm_client = OpenAI(
+                    base_url=self.llm_base_url,
+                    api_key=api_key,
+                    timeout=timeout_s,
+                    max_retries=max_retries,
+                )
                 logger.info(
-                    f"OpenAI-compatible client inicializado: {self.modelo_llm} ({self.llm_base_url})"
+                    f"OpenAI-compatible client inicializado: {self.modelo_llm} "
+                    f"({self.llm_base_url}, timeout={timeout_s}s, retries={max_retries})"
                 )
             elif "gpt" in self.modelo_llm.lower() or "openai" in self.modelo_llm.lower():
                 from openai import OpenAI
 
-                self._llm_client = OpenAI()
-                logger.info(f"OpenAI client inicializado: {self.modelo_llm}")
+                self._llm_client = OpenAI(timeout=timeout_s, max_retries=max_retries)
+                logger.info(
+                    f"OpenAI client inicializado: {self.modelo_llm} "
+                    f"(timeout={timeout_s}s, retries={max_retries})"
+                )
             elif "claude" in self.modelo_llm.lower() or "anthropic" in self.modelo_llm.lower():
                 from anthropic import Anthropic
 
-                self._llm_client = Anthropic()
-                logger.info(f"Anthropic client inicializado: {self.modelo_llm}")
+                self._llm_client = Anthropic(timeout=timeout_s, max_retries=max_retries)
+                logger.info(
+                    f"Anthropic client inicializado: {self.modelo_llm} "
+                    f"(timeout={timeout_s}s, retries={max_retries})"
+                )
             else:
                 logger.warning(f"Modelo LLM não reconhecido: {self.modelo_llm}, usando mock")
                 self.usar_llm = False

@@ -68,6 +68,14 @@ spec:
                   name: agent-secrets
                   key: slack-webhook-url
                   optional: true
+            - name: HTTP_IP_FAMILY
+              value: "auto"
+            - name: TEAMS_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: agent-secrets
+                  key: teams-webhook-url
+                  optional: true
             - name: DISCORD_WEBHOOK_URL
               valueFrom:
                 secretKeyRef:
