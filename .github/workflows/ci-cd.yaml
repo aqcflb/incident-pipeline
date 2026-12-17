@@ -250,6 +250,13 @@ jobs:
   # ===================== Security Scanning (fase 3, S-06) =====================
   # Gitleaks no diff do PR e no histórico completo em push; pip-audit para
   # dependências Python conhecidas. Um segredo sintético ou CVE alto bloqueia.
+  #
+  # gitleaks via BINÁRIO oficial (não a action): a gitleaks-action v2 exige
+  # license (GITLEAKS_LICENSE) em repositórios de ORGANIZAÇÃO — o repo é da
+  # org iamcflb e o job falhava em licenciamento, não em achado. O binário é
+  # MIT, respeita o gitleaks.toml do repo e a cadeia de confiança vira o
+  # checksum SHA-256 fixado abaixo (mesma técnica do Trivy no scan-images:
+  # tira o wrapper da cadeia e mata o risco de bump envenenado).
   security-scanning:
     name: Security Scanning
     runs-on: ubuntu-latest
@@ -266,10 +273,35 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Gitleaks (segredos no diff e no histórico)
-        uses: gitleaks/gitleaks-action@dcedce43c6f43de0b836d1fe38946645c9c638dc # v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # v8.30.1, linux_x64. Confere o checksum oficial ANTES de executar:
+      # o download comprometido não passa do sha256sum -c.
+      - name: Gitleaks (binário oficial + checksum)
+        run: |
+          VERSAO="8.30.1"
+          SHA256_ESPERADO="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          curl -sSfL -o gitleaks.tgz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSAO}/gitleaks_${VERSAO}_linux_x64.tar.gz"
+          echo "${SHA256_ESPERADO}  gitleaks.tgz" | sha256sum --check --strict -
+          tar -xzf gitleaks.tgz gitleaks
+          ./gitleaks version
+
+      # No PR: só o diff (novo). No push: histórico completo. O --redact
+      # evita imprimir o segredo achado no log.
+      - name: Gitleaks (varredura)
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            ./gitleaks detect --source . --config gitleaks.toml --redact --verbose --log-opts="--no-merges --max-count=1"
+          else
+            ./gitleaks detect --source . --config gitleaks.toml --redact --verbose
+          fi
+
+      - name: pip-audit (CVEs nas dependências)
+        run: |
+          pip install pip-audit
+          # Audita os extras que a imagem instala (handoff: slack, jira, llm).
+          pip install -q "./shared" "./agents/redator" "./agents/triador" \
+            "./agents/especialista[llm]" "./agents/handoff[slack,jira]" || true
+          pip-audit --skip-editable -l --desc
 
       - name: pip-audit (CVEs nas dependências)
         run: |
@@ -284,10 +316,11 @@ jobs:
   # bloqueia CVE crítico/alto COM correção disponível (ignore-unfixed). O
   # build-images só roda depois: imagem vulnerável não chega ao registry.
   #
-  # Fixado por SHA em vez de tag porque em 03/2026 as tags do trivy-action
-  # foram envenenadas (75 de 76 reescritas com um credential stealer); a
-  # 0.35.0/57a97c7e é o commit íntegro e embute o Trivy 0.69.3, anterior às
-  # versões comprometidas (0.69.4–0.69.6).
+  # Binário oficial fixado por checksum SHA-256 (abaixo) em vez da action:
+  # em 03/2026 as tags do trivy-action foram envenenadas (75 de 76 reescritas
+  # com um credential stealer) e os binários 0.69.4-0.69.6 também vieram
+  # comprometidos. O 0.69.3 é a última versão íntegra; o checksum é a âncora
+  # — bump exige conferir a release oficial e trocar os dois juntos.
   scan-images:
     name: Scan Images (Trivy)
     needs: [test-shared, test-redator, test-triador, test-especialista, test-handoff, test-integration, security-scanning]
@@ -317,14 +350,26 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Trivy (CVE crítico/alto com correção disponível bloqueia)
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
-        with:
-          image-ref: agent-${{ matrix.agent }}:ci-scan
-          scanners: vuln
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: "1"
+      # Trivy via BINÁRIO oficial com checksum SHA-256 fixado, em vez da
+      # action: em 03/2026 as tags do trivy-action foram envenenadas (75 de
+      # 76 reescritas com um credential stealer) e o binário 0.69.4-0.69.6
+      # também veio comprometido. O 0.69.3 é a última versão íntegra; o
+      # checksum abaixo é a âncora — bump exige atualizar a linha com o
+      # checksum da release oficial conferida.
+      - name: Trivy (binário oficial + checksum)
+        run: |
+          VERSAO="0.69.3"
+          SHA256_ESPERADO="1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75"
+          curl -sSfL -o trivy.tgz \
+            "https://github.com/aquasecurity/trivy/releases/download/v${VERSAO}/trivy_${VERSAO}_Linux-64bit.tar.gz"
+          echo "${SHA256_ESPERADO}  trivy.tgz" | sha256sum --check --strict -
+          tar -xzf trivy.tgz trivy
+          ./trivy --version
+
+      - name: Trivy (varredura)
+        run: >
+          ./trivy image --scanners vuln --severity CRITICAL,HIGH
+          --ignore-unfixed --exit-code 1 agent-${{ matrix.agent }}:ci-scan
 
   # ===================== Build & Push Images =====================
   build-images:

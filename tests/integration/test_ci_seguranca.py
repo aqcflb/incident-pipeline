@@ -6,13 +6,19 @@ tags móveis, permissions amplas, ou perder a varredura de segredos. Baseado no
 padrão de `tests/integration/test_ci_contrato.py` (sem PyYAML: parsing por
 texto, o suficiente para as invariants).
 """
+import re
 from pathlib import Path
+from typing import ClassVar
 
 RAIZ = Path(__file__).resolve().parents[2]
 CI = RAIZ / ".github" / "workflows" / "ci-cd.yaml"
 CI_TEXTO = CI.read_text()
 
 # Todas as actions usadas nos workflows, com o SHA mínimo esperado (prefixo).
+# gitleaks e trivy NÃO estão aqui de propósito: rodam via binário oficial com
+# checksum SHA-256 fixado no próprio workflow (a gitleaks-action exige license
+# em repos de organização; a trivy-action teve as tags envenenadas em 03/2026).
+# Os checksums dos binários são travados por TestChecksumsDeBinarios.
 ACTIONS_FIXADAS = {
     "actions/checkout": "11d5960a326750d5838078e36cf38b85af677262",
     "actions/setup-python": "a26af69be951a213d495a4c3e4e4022e16d87065",
@@ -22,8 +28,6 @@ ACTIONS_FIXADAS = {
     "docker/metadata-action": "c299e40c65443455700f0fdfc63efafe5b349051",
     "docker/build-push-action": "ca052bb54ab0790a636c9b5f226502c73d547a25",
     "azure/setup-helm": "bf6a7d304bc2fdb57e0331155b7ebf2c504acf0a",
-    "gitleaks/gitleaks-action": "dcedce43c6f43de0b836d1fe38946645c9c638dc",
-    "aquasecurity/trivy-action": "57a97c7e7821a5776cebc9bb87c984fa69cba8f1",
 }
 
 
@@ -81,18 +85,34 @@ class TestVarreruraDeSecretosNoCI:
         )
 
 
-class TestVarreduraDeImagemNoCI:
+class TestVarreruraDeImagemNoCI:
     """Fase 3 (S-06): varredura de CVE na imagem antes de publicar."""
 
     def _secao_scan(self) -> str:
-        """O trecho do workflow do job scan-images, até o build & push."""
-        return CI_TEXTO.split("scan-images:")[1].split("Build & Push")[0]
+        """O trecho do workflow do job scan-images, até o build & push.
+
+        Âncora com \\n + indentação: 'scan-images:' também aparece num
+        comentário do job de security-scanning, e split cego pegaria o
+        trecho errado.
+        """
+        return CI_TEXTO.split("\n  scan-images:")[1].split("Build & Push")[0]
 
     def test_job_de_scan_images_existe(self):
         assert "scan-images:" in CI_TEXTO, "CI sem varredura de imagem (S-06)"
 
-    def test_scan_usa_trivy(self):
-        assert "aquasecurity/trivy-action@" in CI_TEXTO
+    def test_scan_usa_trivy_binario_com_checksum(self):
+        """Trivy via binário oficial + checksum SHA-256 no workflow.
+
+        A trivy-action teve as tags envenenadas em 03/2026 (75 de 76 com
+        credential stealer); o binário fixado por checksum tira o wrapper da
+        cadeia de confiança.
+        """
+        secao = self._secao_scan()
+        assert "aquasecurity/trivy/releases/download" in secao
+        assert (
+            "1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75" in secao
+        ), "scan sem checksum do binário Trivy fixado"
+        assert "sha256sum --check" in secao
 
     def test_build_espera_scan_de_imagem(self):
         """CVE crítico/alto na imagem = não publica no registry."""
@@ -104,9 +124,49 @@ class TestVarreduraDeImagemNoCI:
     def test_scan_bloqueia_cve_alto(self):
         """A varredura tem exit-code 1 (falha o job em CVE crítico/alto)."""
         secao = self._secao_scan()
-        assert 'exit-code: "1"' in secao
-        assert "severity: CRITICAL,HIGH" in secao
+        assert "--exit-code 1" in secao
+        assert "severity CRITICAL,HIGH" in secao
 
     def test_scan_nao_publica_imagem(self):
         """O scan constrói sem publicar: nada vai ao registry antes do veredito."""
         assert "push: false" in self._secao_scan()
+
+
+class TestChecksumsDeBinariosDeSeguranca:
+    """Binários de segurança rodando no CI devem ter a cadeia de confiança
+    ancorada no checksum oficial — nem action wrapper, nem tag móvel."""
+
+    EXPECTATIVAS: ClassVar[dict[str, tuple[str, str]]] = {
+        # gitleaks 8.30.1 linux_x64 (release oficial, checksums.txt assinado
+        # pelo goreleaser do upstream).
+        "gitleaks": (
+            "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+            "8.30.1",
+        ),
+        # Trivy 0.69.3 Linux-64bit: última versão íntegra (0.69.4-0.69.6
+        # comprometidos no incidente de 03/2026).
+        "trivy": (
+            "1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75",
+            "0.69.3",
+        ),
+    }
+
+    def test_checksum_e_versao_fixados_no_workflow(self):
+        for nome, (sha, versao) in self.EXPECTATIVAS.items():
+            assert sha in CI_TEXTO, f"checksum do {nome} ausente no ci-cd.yaml"
+            assert versao in CI_TEXTO, f"versão do {nome} ausente no ci-cd.yaml"
+
+    def test_download_confere_antes_de_executar(self):
+        """O sha256sum --check vem ANTES do extract/execução nos dois."""
+        for ocorrencia in re.findall(
+            r"echo \"[0-9a-f]{64}  \w+\.tgz\" \| sha256sum --check", CI_TEXTO
+        ):
+            pos_check = CI_TEXTO.index(ocorrencia)
+            pos_exec = CI_TEXTO.index("tar -xzf", pos_check)
+            assert pos_exec > pos_check
+        assert len(re.findall(r"sha256sum --check", CI_TEXTO)) >= 2
+
+    def test_sem_action_de_terceiros_para_scan(self):
+        """Nem gitleaks-action nem trivy-action no workflow (wrapper fora)."""
+        assert "gitleaks/gitleaks-action" not in CI_TEXTO
+        assert "aquasecurity/trivy-action" not in CI_TEXTO

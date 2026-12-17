@@ -64,8 +64,11 @@ são o ativo a proteger.
   bloqueando o build (ver `tests/integration/test_ci_seguranca.py`).
 - **Imagens**: cada imagem é construída **sem publicar** e varrida pelo Trivy
   (CVE crítico/alto com correção disponível bloqueia o fluxo; ver o job
-  `scan-images` do `ci-cd.yaml`). O pin da `trivy-action` é por SHA — em
-  03/2026 as tags dela foram envenenadas com um credential stealer.
+  `scan-images` do `ci-cd.yaml`). Gitleaks e Trivy rodam via **binário
+  oficial fixado por checksum SHA-256** no workflow (não via action): a
+  gitleaks-action exige license em repos de organização, e em 03/2026 as
+  tags do trivy-action foram envenenadas com um credential stealer — a
+  âncora de confiança é o checksum, não um wrapper atualizável.
 - **Sem `eval`/`exec`/`pickle`**: só `json` em todo o fluxo.
 
 ## Se um segredo vazar
